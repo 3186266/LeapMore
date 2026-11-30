@@ -22,19 +22,29 @@ function doorSummary(doors: (boolean | null)[], trunk: boolean | null) {
   return '状态未知';
 }
 
+/** 车型未上报四门独立开合信号时，用车门锁状态兜底，避免整屏“状态未知”。 */
+function doorFallback(doors: (boolean | null)[], locked: boolean | null) {
+  const missing = doors.every(value => value === null || value === undefined);
+  return missing && locked !== null && locked !== undefined ? locked : null;
+}
+
 /** 首页常驻的门窗状态卡片，不折叠、不收纳到控制页。 */
 export function SealsCard() {
   const model = useModelContext();
   const current = model.current;
   const windows = current.windowStates ?? [null, null, null, null];
   const doors = current.doors ?? [null, null, null, null];
+  const fallbackLocked = doorFallback(doors, current.locked);
+  const doorText = (open: boolean | null | undefined) => fallbackLocked !== null ? (fallbackLocked ? '已上锁' : '未上锁') : stateLabel(open);
+  const doorClass = (open: boolean | null | undefined) => fallbackLocked !== null ? (fallbackLocked ? 'closed' : 'unknown') : stateClass(open);
   const summary = doorSummary(doors, current.trunkOpen);
+  const summaryText = fallbackLocked !== null ? (fallbackLocked ? '车门已锁' : '车门未锁') : summary;
   const windowSummary = windows.every(value => value === false) ? '全部关闭' :
     windows.some(value => value === true) ? '有车窗未关' : '状态未知';
 
   return <section className="card seals-card" aria-label="车门车窗状态">
     <div className="seals-card-head">
-      <div className="seals-card-title"><strong>车门车窗</strong><span className={stateClass(summary === '状态未知' ? null : summary === '有车门未关')}>{summary}</span></div>
+      <div className="seals-card-title"><strong>车门车窗</strong><span className={stateClass(summaryText === '状态未知' ? null : summaryText === '有车门未关' || summaryText === '车门未锁')}>{summaryText}</span></div>
       <div className="seals-card-tools">
         <button className="seals-card-refresh" aria-label="刷新车况" disabled={model.refreshing} onClick={() => void model.refresh(true)}>
           <Icon name="refresh" size={16} />
@@ -50,10 +60,10 @@ export function SealsCard() {
         </div>)}</div>
     </div>
     <div className="seals-card-section">
-      <div className="seals-card-label">车门 <small>{summary}</small></div>
+      <div className="seals-card-label">车门 <small>{summaryText}{fallbackLocked !== null ? ' · 按门锁状态' : ''}</small></div>
       <div className="seals-card-grid">{doors.map((open, index) =>
-        <div className={'seals-cell ' + stateClass(open)} key={doorNames[index]}>
-          <Icon name={open === true ? 'doorUnlock' : 'doorLock'} size={16} /><span>{doorNames[index]}</span><b>{stateLabel(open)}</b>
+        <div className={'seals-cell ' + doorClass(open)} key={doorNames[index]}>
+          <Icon name={open === true ? 'doorUnlock' : 'doorLock'} size={16} /><span>{doorNames[index]}</span><b>{doorText(open)}</b>
         </div>)}</div>
       <div className={'seals-cell seals-trunk-cell ' + stateClass(current.trunkOpen)}>
         <Icon name="tailgate" size={16} /><span>后备箱</span><b>{stateLabel(current.trunkOpen)}</b>
@@ -67,7 +77,11 @@ export function VehicleSeals() {
   const current = model.current;
   const windows = current.windowStates ?? [null, null, null, null];
   const doors = current.doors ?? [null, null, null, null];
+  const fallbackLocked = doorFallback(doors, current.locked);
+  const doorText = (open: boolean | null | undefined) => fallbackLocked !== null ? (fallbackLocked ? '已上锁' : '未上锁') : stateLabel(open);
+  const doorClass = (open: boolean | null | undefined) => fallbackLocked !== null ? (fallbackLocked ? 'closed' : 'unknown') : stateClass(open);
   const summary = doorSummary(doors, current.trunkOpen);
+  const summaryText = fallbackLocked !== null ? (fallbackLocked ? '车门已锁' : '车门未锁') : summary;
   const anyOpen = doors.some(value => value === true) || current.trunkOpen === true;
   const allClosed = [...doors, current.trunkOpen].every(value => value === false);
   const windowSummary = windows.every(value => value === false) ? '全部关闭' :
@@ -83,9 +97,9 @@ export function VehicleSeals() {
   const doorItem = (index: number) => {
     const open = doors[index];
     const icon: IconName = open === true ? 'doorUnlock' : 'doorLock';
-    return <div className={'seal-door ' + stateClass(open)} key={doorNames[index]}>
+    return <div className={'seal-door ' + doorClass(open)} key={doorNames[index]}>
       <Icon name={icon} size={20} />
-      <span><small>{doorNames[index]}</small><b>{stateLabel(open)}</b></span>
+      <span><small>{doorNames[index]}</small><b>{doorText(open)}</b></span>
     </div>;
   };
 
@@ -95,7 +109,7 @@ export function VehicleSeals() {
         <Icon name="refresh" size={18} />
       </button>
     } />
-    <p className="seal-tip">状态来自零跑车辆上报，控车成功后会自动回读刷新。</p>
+    <p className="seal-tip">状态来自零跑车辆上报，控车成功后会自动回读刷新。{fallbackLocked !== null && ' 该车未上报四门独立开合信号，车门暂按车门锁状态显示。'}</p>
     <section className="seal-sec">
       <h2>车窗状态 <small>{windowSummary}</small></h2>
       <div className="seal-grid">{windowNames.map((_, index) => windowCard(index))}</div>
@@ -104,7 +118,7 @@ export function VehicleSeals() {
       <h2>车门状态</h2>
       <div className="seal-panel">
         <div className="seal-summary">
-          <div><strong className={stateClass(anyOpen ? true : allClosed ? false : null)}>{summary}</strong><span>含四门与后尾箱</span></div>
+          <div><strong className={stateClass(fallbackLocked !== null ? !fallbackLocked : anyOpen ? true : allClosed ? false : null)}>{summaryText}</strong><span>含四门与后尾箱</span></div>
           <Icon name="car" size={48} />
         </div>
         <div className="seal-divider" />
