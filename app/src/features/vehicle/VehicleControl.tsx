@@ -51,6 +51,7 @@ function ControlPanel({ scope }: { scope: string }) {
   }
   return <div className="page no-nav vehicle-controls">
     <ControlNotice />
+    <Section><Row icon="car" title="车门车窗状态" sub="查看四门、四窗与后尾箱的实时状态" to="/vehicle-status" /></Section>
     <Section><button type="button" className="sentry-row construction-sentry" aria-label="哨兵模式" aria-disabled="true" onClick={construction}>
       <span className="control-icon"><Icon name="shield" size={22} /></span><strong>哨兵模式</strong>
       <span className="switch" aria-hidden="true" /></button>

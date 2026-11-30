@@ -14,6 +14,7 @@ interface DesktopState {
   inside: string;
   locked: string;
   odometer: string;
+  updatedAt: string;
   colorScheme: 'light' | 'dark';
   climateOn: boolean;
   trunkOpen: boolean;

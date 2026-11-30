@@ -17,6 +17,7 @@ import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './fea
 import { CommandProvider } from './features/vehicle/commands';
 import { PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
 import { VehicleControl } from './features/vehicle/VehicleControl';
+import { VehicleSeals } from './features/vehicle/VehicleSeals';
 import { ControlsProvider } from './features/vehicle/controls';
 import { useModelContext } from './features/context';
 import { SlidingSelector } from './ui/SlidingSelector';
@@ -69,7 +70,7 @@ function NativeLinks() {
       if (intent.pathname !== '/action') return;
       receivedWidgetLink = true;
       const action = intent.searchParams.get('action');
-      if (action && ['lock', 'climate', 'trunk', 'find'].includes(action)) latestNavigate.current('/widget-action?action=' + action);
+      if (action && ['lock', 'climate', 'trunk', 'find', 'refresh'].includes(action)) latestNavigate.current('/widget-action?action=' + action);
       else latestNavigate.current('/home');
     };
     let stopPolling = () => {};
@@ -175,6 +176,7 @@ function Screen() {
         <Route path="/vehicle-access" element={<VehicleAccess />} />
         <Route path="/home" element={null} />
         <Route path="/control" element={<VehicleControl />} />
+        <Route path="/vehicle-status" element={<VehicleSeals />} />
         <Route path="/control/:feature" element={<Navigate to="/control" replace />} />
         <Route path="/climate" element={<ClimatePage key={m.vehicleId} />} />
         <Route path="/charging" element={<ChargingPage key={m.vehicleId} />} />

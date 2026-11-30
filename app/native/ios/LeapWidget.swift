@@ -14,6 +14,7 @@ private struct Snapshot: Decodable {
     var inside: String? = nil
     var locked: String? = nil
     var odometer: String? = nil
+    var updatedAt: String? = nil
     var colorScheme: String? = nil
     var lockAction: String? = nil
     var climateOn: Bool? = nil
@@ -115,6 +116,73 @@ private struct Card: View {
         } else { label.opacity(0.52) }
     }
 
+    @ViewBuilder
+    private func roundAction(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
+        let label = VStack(spacing: 6) {
+            ZStack {
+                Circle().fill(active ? accent : tile)
+                icon(iconName, size: 19).foregroundStyle(active ? Color.white : ink)
+            }
+            .frame(width: 34, height: 34)
+            Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(ink)
+        }
+        .frame(maxWidth: .infinity)
+        if permitted == true, let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
+            Link(destination: url) { label }.buttonStyle(.plain)
+        } else { label.opacity(0.5) }
+    }
+
+    private var rangeNumber: String {
+        let raw = item.range ?? "— km"
+        return raw.hasSuffix(" km") ? String(raw.dropLast(3)).trimmingCharacters(in: .whitespaces) : raw
+    }
+
+    private var socFraction: CGFloat {
+        let text = item.soc ?? ""
+        let percent = Double(text.dropLast(text.hasSuffix("%") ? 1 : 0)) ?? 0
+        return CGFloat(min(100, max(0, percent)) / 100)
+    }
+
+    private var mediumTop: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(rangeNumber).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text("km").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                }
+                Text("预估续航").font(.system(size: 10)).foregroundStyle(muted)
+                HStack(spacing: 6) {
+                    GeometryReader { proxy in
+                        Capsule().fill(tile).overlay(alignment: .leading) {
+                            Capsule().fill(accent).frame(width: proxy.size.width * socFraction)
+                        }
+                    }
+                    .frame(height: 6).accessibilityHidden(true)
+                    Text(item.soc ?? "—").font(.system(size: 17, weight: .bold)).monospacedDigit()
+                }
+                Text("更新时间 " + (item.updatedAt ?? "—")).font(.system(size: 10)).foregroundStyle(muted)
+            }
+            Spacer(minLength: 0)
+            Image("widget_car").renderingMode(.original).resizable().scaledToFit()
+                .frame(maxWidth: 155, maxHeight: 78).accessibilityHidden(true)
+        }
+    }
+
+    private var mediumActions: some View {
+        let lockLabel = item.locked == "未锁" ? "已解锁" : item.locked == "已锁" ? "已上锁" : item.lockAction ?? "车锁"
+        let climateLabel = item.climateOn == true ? "空调开" : "空调关"
+        let trunkLabel = item.trunkOpen == true ? "后备厢开" : "后备厢关"
+        return HStack(spacing: 8) {
+            roundAction(lockLabel, iconName: item.locked == "未锁" ? "unlock" : "lock",
+                        key: "lock", permitted: item.canLock, active: item.locked == "未锁")
+            roundAction(climateLabel, iconName: "fan", key: "climate", permitted: item.canControl, active: item.climateOn == true)
+            roundAction(trunkLabel, iconName: item.trunkOpen == true ? "tailgate_open" : "tailgate",
+                        key: "trunk", permitted: item.canTrunk ?? item.canControl, active: item.trunkOpen == true)
+            roundAction("刷新车况", iconName: "refresh", key: "refresh", permitted: true)
+        }
+    }
+
     private var actions: some View {
         let lockTitle = item.lockAction ?? "解锁"
         return HStack(spacing: 5) {
@@ -205,41 +273,53 @@ private struct Card: View {
         .font(.system(size: 11)).lineLimit(1)
     }
 
+    @ViewBuilder
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: family == .systemLarge ? 7 : 3) {
-            header
-            if family == .systemLarge {
-                VStack(spacing: 5) {
-                    level("电量", iconName: "battery", value: item.soc, tint: accent)
-                    if let fuel = item.fuel, !fuel.isEmpty {
-                        level("油量", iconName: "fuel", value: fuel, tint: color("fuel"))
+        if family == .systemMedium {
+            let content = VStack(alignment: .leading, spacing: 9) {
+                mediumTop
+                Rectangle().fill(tile).frame(height: 1)
+                mediumActions
+            }
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
+            if #available(iOSApplicationExtension 17.0, *) {
+                content.containerBackground(background, for: .widget)
+            } else { content.background(background) }
+        } else {
+            let content = VStack(alignment: .leading, spacing: family == .systemLarge ? 7 : 3) {
+                header
+                if family == .systemLarge {
+                    VStack(spacing: 5) {
+                        level("电量", iconName: "battery", value: item.soc, tint: accent)
+                        if let fuel = item.fuel, !fuel.isEmpty {
+                            level("油量", iconName: "fuel", value: fuel, tint: color("fuel"))
+                        }
                     }
                 }
-            }
-            if family != .systemMedium {
                 HStack {
                     chargeBadge
-                    if family == .systemLarge {
-                        power
+                    if family == .systemLarge { power }
+                }
+                Spacer(minLength: 2)
+                if family == .systemLarge {
+                    HStack(spacing: 6) {
+                        metric("车门", value: item.locked == "锁状态未知" ? "—" : item.locked ?? "—")
+                        metric("车内温度", value: item.inside ?? "—")
+                        if let distance = item.odometer, !distance.isEmpty { metric("总里程", value: distance) }
                     }
                 }
+                actions
             }
-            Spacer(minLength: 2)
-            if family == .systemLarge {
-                HStack(spacing: 6) {
-                    metric("车门", value: item.locked == "锁状态未知" ? "—" : item.locked ?? "—")
-                    metric("车内温度", value: item.inside ?? "—")
-                    if let distance = item.odometer, !distance.isEmpty { metric("总里程", value: distance) }
-                }
-            }
-            actions
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
+            if #available(iOSApplicationExtension 17.0, *) {
+                content.containerBackground(background, for: .widget)
+            } else { content.padding(10).background(background) }
         }
-        .foregroundStyle(ink)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
-        if #available(iOSApplicationExtension 17.0, *) {
-            content.containerBackground(background, for: .widget)
-        } else { content.padding(10).background(background) }
     }
 }
 

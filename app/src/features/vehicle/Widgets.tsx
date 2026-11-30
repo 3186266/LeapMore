@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AppBar, Seg, Sheet, asset, value } from '../../ui/components';
+import { AppBar, Seg, Sheet, asset, clock, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { ControlNotice } from './commands';
@@ -38,6 +38,7 @@ export function PublishWidget() {
     state, charging: chargeLabels[current.charging], chargeStatus: current.charging, power: current.power === null ? '' : value(current.power, 1) + ' kW',
     inside: value(current.inside, 1) + '℃', locked: commands.locked === null ? '锁状态未知' : commands.locked ? '已锁' : '未锁',
     odometer: model.canSee('mileage') ? value(current.odometer) + ' km' : '',
+    updatedAt: clock(current.at),
     colorScheme: model.colorScheme, climateOn: !!commands.climateOn, trunkOpen: commands.trunk === true,
     lockAction: controls[0].label, climateAction: controls[1].label, trunkAction: controls[2].label, findAction: controls[3].label,
     simulated: model.simulated, canLock: controls[0].enabled, canControl: controls[1].enabled,
@@ -60,14 +61,16 @@ export function WidgetAction() {
   const handled = useRef(false);
   const kind = params.get('action');
   const intent = controls.find(c => c.id === kind);
+  const refreshOnly = kind === 'refresh';
   useEffect(() => {
     if (handled.current || !model.booted || !model.vehicle || !commands.demoControlsReady) return;
     if (model.mode === 'cloud' && !model.expired && !model.controlStateReady && model.scenario !== 'offline') return;
     handled.current = true;
     navigate('/home', { replace: true });
+    if (refreshOnly) { void model.refresh(true); return; }
     if (intent?.enabled) intent.invoke();
     else if (intent) model.setToast('当前状态无法执行该控车操作。');
-  }, [model, commands.demoControlsReady, intent, navigate]);
+  }, [model, commands.demoControlsReady, intent, navigate, refreshOnly]);
   return <p className="loading">正在打开车辆…</p>;
 }
 
@@ -105,6 +108,11 @@ export function WidgetPreview() {
   const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
   const stat = (v: string, unit: string, label: string) => <div className="widget-stat"><strong className="num">{v}<small>{v === '—' && unit === '%' ? '' : unit}</small></strong><span>{label}</span></div>;
   const logo = <img className="widget-logo" src={asset('leaplink-icon-simple.png')} alt="" />;
+  const car = <img className="widget-car" src={asset('leapmore-widget-car.png')} alt="" />;
+  const previewControls = size === 'medium' ? [
+    ...controls.slice(0, 3),
+    { id: 'refresh', icon: 'refresh' as const, label: '刷新车况', title: '刷新车况', invoke: () => void model.refresh(true), enabled: true, active: false },
+  ] : controls;
   const charge = <span className="widget-charge-state" data-status={current.charging}><Icon name={current.charging === 'charging' ? 'bolt' : 'plug'} size={12} />{chargeLabels[current.charging]}</span>;
   const meter = (v: number | null, label: string, icon: 'battery' | 'fuel') => <div className={'widget-level ' + icon}>
     <span><Icon name={icon} size={15} />{label}</span><div className="widget-meter"><i style={{ width: (v ?? 0) + '%' }} /></div><b>{value(v)}{v !== null && '%'}</b></div>;
@@ -112,10 +120,15 @@ export function WidgetPreview() {
     <Seg current={size} options={[[ 'small', '小 · 2×2'], ['medium', '中 · 4×2'], ['large', '大 · 4×4']]} choose={setSize} label="卡片尺寸" />
     <ControlNotice />
     <div className="widget-desktop"><section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
+      {size === 'medium' ? <div className="widget-medium-top">
+        <div><div className="widget-big-range">{value(range)}<small>km</small></div>
+          <div className="widget-small-label">预估续航</div>
+          <div className="widget-battery-line"><i style={{ width: Math.min(100, Math.max(0, current.soc ?? 0)) + '%' }} /><b>{value(current.soc)}{current.soc !== null && '%'}</b></div>
+          <div className="widget-small-label">更新时间 {clock(current.at)}</div></div>
+        {car}</div> :
       <div className="widget-range"><div>{stat(value(range), ' km', current.rangeLabel)}
         {size !== 'small' && <span className="widget-state">{state}</span>}</div>{size !== 'large' && stat(value(current.soc), '%', '电量')}
-        {size === 'medium' && <div className="widget-brand-status">{logo}<div className="widget-charging">{charge}{current.power !== null && <b>{value(current.power, 1)} kW</b>}</div></div>}
-        {size === 'large' && logo}</div>
+        {size === 'large' && logo}</div>}
       {size === 'large' && <div className="widget-levels">{meter(current.soc, '电量', 'battery')}{current.powertrain === 'reev' && meter(current.fuel, '油量', 'fuel')}</div>}
       {size !== 'medium' && <div className="widget-charging">{charge}{size === 'large' && current.power !== null && <b>{value(current.power, 1)} kW</b>}</div>}
       {size === 'large' && <div className="widget-metrics">{[
@@ -123,7 +136,7 @@ export function WidgetPreview() {
         ['车内温度', value(current.inside, 1) + '℃'],
         ...(model.canSee('mileage') ? [['总里程', value(current.odometer) + ' km']] : []),
       ].map(([name, v]) => <div className="widget-metric" key={name}><span>{name}</span><b>{v}</b></div>)}</div>}
-      <div className="widget-actions" role="group" aria-label="快捷控车">{(size === 'small' ? controls.slice(0, 2) : controls).map(c =>
+      <div className="widget-actions" role="group" aria-label="快捷控车">{(size === 'small' ? controls.slice(0, 2) : previewControls).map(c =>
         <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
           <Icon name={c.icon} /><span>{c.label}</span></button>)}</div>
     </section><div className="widget-caption">LeapMore</div></div>

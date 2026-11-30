@@ -46,6 +46,10 @@ export interface CarState {
   trunkOpen: boolean | null;
   windowOpen: boolean | null;
   windowPercent?: (number | null)[];
+  /** 四窗开关状态：左前、右前、左后、右后；null 表示该信号未上报。 */
+  windowStates?: (boolean | null)[];
+  /** 四门开关状态：左前、右前、左后、右后；null 表示该信号未上报。 */
+  doors?: (boolean | null)[];
   sunshadeOpen: boolean | null;
   sunshadePercent?: number | null;
   insideTempC: number | null;

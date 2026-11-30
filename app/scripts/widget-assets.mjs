@@ -51,4 +51,7 @@ for (const file of readdirSync(vectors).filter(name => name.startsWith('leap_wid
   writeFileSync(ios ? iosImage(name, '.svg') : join(destination, name + '.svg'), widgetVectorSvg(xml));
 }
 
-if (ios) cpSync('public/assets/leaplink-icon-simple.png', iosImage('widget_logo', '.png'));
+if (ios) {
+  cpSync('public/assets/leaplink-icon-simple.png', iosImage('widget_logo', '.png'));
+  cpSync('public/assets/leapmore-widget-car.png', iosImage('widget_car', '.png'));
+}

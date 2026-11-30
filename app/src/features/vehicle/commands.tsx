@@ -122,6 +122,8 @@ function useCommandModel(onClose?: () => void) {
   const after = (delay: number, action: () => void) => timers.current.push(setTimeout(action, delay));
   function complete(next: Command, step: 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved') {
     next.onComplete?.();
+    // 控车成功后立即回读一次车况，确保门锁/后备箱等状态来自车辆上报而不是本地乐观值。
+    void latest.current.refresh();
     setStep(step);
     after(880, close);
   }
@@ -185,6 +187,7 @@ function useCommandModel(onClose?: () => void) {
           if (matched) { complete(next, preparation ? 'preparationSaved' : 'preheatSaved'); return; }
         }
         void qc.invalidateQueries({ queryKey: key });
+        void m.refresh();
         setMessage('云端已受理，暂未读到一致的预约。');
         setStep('unconfirmed');
         return;
@@ -223,6 +226,7 @@ function useCommandModel(onClose?: () => void) {
         }
       } while (Date.now() < deadline);
       if (receipt.planPatch) m.refreshChargePlan();
+      void m.refresh();
       setMessage('云端已受理，车辆暂未确认。');
       setStep('unconfirmed');
     } catch (error) {

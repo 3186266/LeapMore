@@ -368,6 +368,8 @@ function useModel(widgetControl: boolean) {
     trunkOpen: liveState?.trunkOpen ?? null,
     windowOpen: liveState?.windowOpen ?? null,
     windowPercent: liveState?.windowPercent,
+    windowStates: simulated ? [false, false, false, false] as (boolean | null)[] : liveState?.windowStates,
+    doors: simulated ? [false, false, false, false] as (boolean | null)[] : liveState?.doors,
     sunshadeOpen: liveState?.sunshadeOpen ?? null,
     inside: simulated ? 24 : liveState?.insideTempC ?? null,
     batteryTemperature: simulated ? { celsius: 23, at: undefined, source: 'demo' as const, heating: false } : batteryTemperature,

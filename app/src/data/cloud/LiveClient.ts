@@ -266,6 +266,12 @@ function climateSetpoint(raw: Record<string, unknown>) {
   return null;
 }
 
+/** 车门/车窗开关位：0=关闭，1/2=打开；未上报返回 null。 */
+function openState(raw: Record<string, unknown>, id: string): boolean | null {
+  const value = rawNum(raw, id);
+  return value === 0 ? false : value === 1 || value === 2 ? true : null;
+}
+
 function mapVehicle(raw: Record<string, unknown>): Vehicle {
   const type = String(raw.carType || raw.carTypeCode || raw.series || '');
   const abilities = raw.carPer ?? raw.abilities ?? raw.ability;
@@ -301,6 +307,8 @@ function mapState(vehicleId: string, vin: string, payload: Record<string, unknow
   const gear = rawNum(raw, '1010');
   const windowPercent = ['644', '865', '645', '866'].map(id => rawNum(raw, id)).map(value => value !== null && value >= 0 && value <= 100 ? value : null);
   const windows = ['1693', '1694', '1695', '1696'].map((id, i) => rawNum(raw, id) ?? windowPercent[i] ?? null);
+  const windowStates = windowPercent.map((percent, i) => percent !== null ? percent > 0 : windows[i] !== null ? windows[i]! > 0 : null);
+  const doors = ['1277', '1278', '1279', '1280'].map(id => openState(raw, id));
   if (!(t03 ? hasT03Telemetry(raw) : Object.keys(raw).some(key => /^\d+$/.test(key)))) throw new ServiceFailure('empty');
   const tirePressureKpa = ['2646', '2653', '2660', '2667'].map(id => rawNum(raw, id));
   const plug = rawNum(raw, '47');
@@ -338,6 +346,8 @@ function mapState(vehicleId: string, vin: string, payload: Record<string, unknow
     trunkOpen: trunk == null ? null : trunk === 1,
     windowOpen: [...windows, ...windowPercent].some(x => x !== null && x > 0) ? true : windows.every(x => x === 0) ? false : null,
     windowPercent,
+    windowStates,
+    doors,
     sunshadeOpen: sunshade === null || sunshade < 0 || sunshade > 100 ? null : sunshade > 0,
     sunshadePercent: sunshade,
     insideTempC: rawNum(raw, '1349'),
