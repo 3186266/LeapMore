@@ -119,12 +119,12 @@ private struct Card: View {
 
     @ViewBuilder
     private func roundAction(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
-        let label = VStack(spacing: 6) {
+        let label = VStack(spacing: 5) {
             ZStack {
                 Circle().fill(active ? accent : tile)
-                icon(iconName, size: 19).foregroundStyle(active ? Color.white : ink)
+                icon(iconName, size: 18).foregroundStyle(active ? Color.white : ink)
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 32, height: 32)
             Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(ink)
         }
@@ -146,29 +146,36 @@ private struct Card: View {
     }
 
     private var mediumTop: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .center, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(rangeNumber).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(rangeNumber).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
                     Text("km").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
                 }
                 Text("预估续航").font(.system(size: 10)).foregroundStyle(muted)
                 HStack(spacing: 6) {
                     ZStack(alignment: .leading) {
                         Capsule().fill(tile)
-                        Capsule().fill(accent).frame(width: 112 * socFraction)
+                        Capsule().fill(accent).frame(width: 108 * socFraction)
                     }
-                    .frame(width: 112, height: 6).accessibilityHidden(true)
+                    .frame(width: 108, height: 6).accessibilityHidden(true)
                     Text(item.soc ?? "—").font(.system(size: 16, weight: .bold)).monospacedDigit()
                 }
                 Text("更新时间 " + (item.updatedAt ?? "—")).font(.system(size: 10)).foregroundStyle(muted)
             }
-            Spacer(minLength: 0)
+            .fixedSize(horizontal: true, vertical: true)
+            Spacer(minLength: 2)
+            // 车图放在右侧空白区居中：fixedSize 防止被垂直压缩导致顶部落不到，offset 下移避开卡片上边缘。
             if let car = carImage {
                 Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: 106, height: 53).accessibilityHidden(true)
+                    .frame(width: 100, height: 50)
+                    .fixedSize()
+                    .offset(y: 4)
+                    .accessibilityHidden(true)
             }
+            Spacer(minLength: 2)
         }
+        .frame(height: 90)
     }
 
     /// 车辆图优先取资源目录，缺失时回退到同目录 PNG 文件，避免整块变问号。
@@ -284,10 +291,12 @@ private struct Card: View {
     }
 
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: family == .systemMedium ? 9 : family == .systemLarge ? 7 : 3) {
+        let content = VStack(alignment: .leading, spacing: family == .systemMedium ? 0 : family == .systemLarge ? 7 : 3) {
             if family == .systemMedium {
                 mediumTop
+                Spacer(minLength: 5)
                 Rectangle().fill(tile).frame(height: 1)
+                Spacer(minLength: 5)
                 mediumActions
             } else {
                 header
