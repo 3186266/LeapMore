@@ -45,6 +45,25 @@ function iosImage(name, extension) {
   return join(folder, filename);
 }
 
+// 车辆图按 1x/2x/3x 三档输出，中号卡片 132pt 宽在 @3x 下需要 396px 以上。
+function iosCarImage() {
+  const folder = join(destination, 'widget_car.imageset');
+  mkdirSync(folder, { recursive: true });
+  const source = 'public/assets/leapmore-widget-car.png';
+  for (const scale of [1, 2, 3]) {
+    const filename = scale === 1 ? 'widget_car.png' : `widget_car@${scale}x.png`;
+    cpSync(source, join(folder, filename));
+  }
+  writeFileSync(join(folder, 'Contents.json'), JSON.stringify({
+    images: [
+      { idiom: 'universal', scale: '1x', filename: 'widget_car.png' },
+      { idiom: 'universal', scale: '2x', filename: 'widget_car@2x.png' },
+      { idiom: 'universal', scale: '3x', filename: 'widget_car@3x.png' },
+    ],
+    info,
+  }));
+}
+
 for (const file of readdirSync(vectors).filter(name => name.startsWith('leap_widget_icon_'))) {
   const name = file.slice('leap_'.length, -4);
   const xml = readFileSync(join(vectors, file), 'utf8');
@@ -53,5 +72,5 @@ for (const file of readdirSync(vectors).filter(name => name.startsWith('leap_wid
 
 if (ios) {
   cpSync('public/assets/leaplink-icon-simple.png', iosImage('widget_logo', '.png'));
-  cpSync('public/assets/leapmore-widget-car.png', iosImage('widget_car', '.png'));
+  iosCarImage();
 }

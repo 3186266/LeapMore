@@ -1358,8 +1358,11 @@ html[data-theme="dark"] .hero { background-color: #101820; }
 .seals-card-title span.open { color: var(--error); }
 .seals-card-title span.unknown { color: var(--text2); }
 .seals-card-tools { display: flex; align-items: center; gap: 6px; flex: none; }
-.seals-card-refresh { width: 28px; height: 28px; border: 0; border-radius: 50%; display: grid; place-items: center;
-  color: var(--text2); background: var(--bg-soft); }
+.seals-card-refresh { width: 30px; height: 30px; border: 0; padding: 0; margin: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0;
+  color: var(--text2); background: var(--bg-soft); -webkit-tap-highlight-color: transparent; }
+.seals-card-refresh svg { display: block; width: 15px; height: 15px; }
+.seals-card-refresh:active { opacity: .6; }
 .seals-card-more { font-size: 12px; color: var(--accent); text-decoration: none; padding: 5px 8px; }
 .seals-card-section + .seals-card-section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .seals-card-label { font-size: 12px; font-weight: 600; color: var(--text2); margin-bottom: 8px; }

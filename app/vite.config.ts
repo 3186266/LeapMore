@@ -20,7 +20,8 @@ export default defineConfig(({ mode }) => {
       apply: 'build',
       closeBundle() {
         const files = ['manifest.webmanifest', 'checkin-page.js', 'viewer/isolated.js', 'viewer/view.js', 'viewer/view.html',
-          ...['leaplink-icon.png', 'leaplink-icon-simple.png', 'leaplink-lockup.png', 'wechat-reward-qr.png'].map(name => 'assets/' + name)];
+          ...['leaplink-icon.png', 'leaplink-icon-simple.png', 'leaplink-lockup.png', 'wechat-reward-qr.png',
+            'leapmore-widget-car.png'].map(name => 'assets/' + name)];
         if (env.LEAPMORE_LOCAL_CAR_ASSETS === '1') files.push(...['b10', 'c10', 'hero-day', 'hero-night'].map(name => 'assets/' + name + '.png'));
         if (env.LEAPMORE_LOCAL_3D_DEMO === '1') files.push('car3d-demo');
         for (const file of files) {

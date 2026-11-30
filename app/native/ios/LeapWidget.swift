@@ -1,5 +1,6 @@
 import AppIntents
 import SwiftUI
+import UIKit
 import WidgetKit
 
 private struct Snapshot: Decodable {
@@ -163,9 +164,19 @@ private struct Card: View {
                 Text("更新时间 " + (item.updatedAt ?? "—")).font(.system(size: 10)).foregroundStyle(muted)
             }
             Spacer(minLength: 0)
-            Image("widget_car").renderingMode(.original).resizable().aspectRatio(contentMode: .fit)
-                .frame(width: 128, height: 64).accessibilityHidden(true)
+            if let car = carImage {
+                Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
+                    .frame(width: 132, height: 66).accessibilityHidden(true)
+            }
         }
+    }
+
+    /// 车辆图优先取资源目录，缺失时回退到同目录 PNG 文件，避免整块变问号。
+    private var carImage: UIImage? {
+        if let image = UIImage(named: "widget_car") { return image }
+        if let url = Bundle.main.url(forResource: "widget_car", withExtension: "png"),
+           let data = try? Data(contentsOf: url), let image = UIImage(data: data) { return image }
+        return nil
     }
 
     private var mediumActions: some View {
