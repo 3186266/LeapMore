@@ -225,11 +225,15 @@ private struct Card: View {
                 }
             }
             .layoutPriority(1)
-            Spacer(minLength: 0)
+            // 车图容器占满「左列右边界 → 卡片右边距」的全部剩余宽度并在其中居中，
+            // 不再用单个 Spacer（那会把车图顶死在最右边，看起来右偏）。
             if let car = carImage {
                 Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
                     .frame(width: 104, height: 58)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .accessibilityHidden(true)
+            } else {
+                Spacer(minLength: 0)
             }
         }
         .frame(height: 84)

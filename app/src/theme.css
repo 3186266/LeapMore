@@ -1356,7 +1356,7 @@ html[data-theme="dark"] .widget-control-note { border-color: rgba(255, 112, 112,
   color: var(--widget-ink); font-size: 9px; font-weight: 600; white-space: nowrap; }
 .widget-seal.open { background: rgba(203, 26, 36, .14); color: #c2181f; }
 html[data-theme="dark"] .widget-seal.open { background: rgba(255, 112, 112, .18); color: #ff8b8b; }
-.widget-car { width: 34%; max-height: 58px; object-fit: contain; margin: 2px 6px 0 0; flex: none; }
+.widget-car { flex: 1 1 0; min-width: 0; height: 58px; max-height: 58px; object-fit: contain; margin: 2px 0 0; }
 .widget-opacity-card { padding: 14px 16px 12px; }
 .widget-opacity-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .widget-opacity-head strong { font-size: 15px; color: var(--text); }
