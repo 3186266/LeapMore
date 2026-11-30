@@ -166,7 +166,7 @@ private struct Card: View {
             Spacer(minLength: 0)
             if let car = carImage {
                 Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: 132, height: 66).accessibilityHidden(true)
+                    .frame(width: 106, height: 53).accessibilityHidden(true)
             }
         }
     }

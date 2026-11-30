@@ -1336,7 +1336,7 @@ html[data-theme="dark"] .hero { background-color: #101820; }
 .seal-trunk.open .seal-trunk-ic { color: var(--error); }
 
 /* 桌面卡片预览：中号卡片跟随机版布局 */
-.widget-medium .widget-medium-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 68px; }
+.widget-medium .widget-medium-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 58px; }
 .widget-medium-top .widget-big-range { display: flex; align-items: baseline; gap: 3px; font-size: 32px; font-weight: 700; line-height: 1; }
 .widget-medium-top .widget-big-range small { font-size: 12px; font-weight: 600; color: var(--widget-muted); }
 .widget-medium-top .widget-small-label { font-size: 9.5px; color: var(--widget-muted); margin-top: 3px; }
@@ -1346,7 +1346,7 @@ html[data-theme="dark"] .hero { background-color: #101820; }
 .widget-medium-top .widget-battery-line { position: relative; }
 .widget-medium-top .widget-battery-line i { flex: 1; }
 .widget-medium-top .widget-battery-line b { font-size: 16px; }
-.widget-car { width: 46%; max-height: 74px; object-fit: contain; }
+.widget-car { width: 40%; max-height: 60px; object-fit: contain; }
 
 /* 首页门窗状态常驻卡片 */
 .seals-card { padding: 14px 16px 12px; }
