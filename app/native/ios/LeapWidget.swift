@@ -25,6 +25,13 @@ private struct Snapshot: Decodable {
     var canControl: Bool? = nil
     var canTrunk: Bool? = nil
     var canFind: Bool? = nil
+    var doorState: String? = nil
+    var doorOpen: Bool? = nil
+    var windowState: String? = nil
+    var windowOpen: Bool? = nil
+    var controlNote: String? = nil
+    var controlAt: Double? = nil
+    var opacity: Double? = nil
 }
 private struct VehicleEntry: TimelineEntry {
     let date: Date
@@ -45,11 +52,18 @@ private struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<VehicleEntry>) -> Void) {
         let now = Date.now
         let entry = read(date: now)
-        if let updated = entry.updated, !entry.stale {
-            completion(Timeline(entries: [entry, VehicleEntry(date: updated.addingTimeInterval(901), value: entry.value, updated: updated)], policy: .never))
-        } else {
-            completion(Timeline(entries: [entry], policy: .never))
+        var entries = [entry]
+        // 控车成功徽标只保留三分钟，到点补一个时间线条目把它撤掉，避免长期挂在卡片上。
+        if let at = entry.value.controlAt, entry.value.controlNote != nil, at + 181 > now.timeIntervalSince1970 {
+            var cleared = entry.value
+            cleared.controlNote = nil
+            cleared.controlAt = nil
+            entries.append(VehicleEntry(date: Date(timeIntervalSince1970: at + 181), value: cleared, updated: entry.updated))
         }
+        if let updated = entry.updated, !entry.stale {
+            entries.append(VehicleEntry(date: updated.addingTimeInterval(901), value: entry.value, updated: updated))
+        }
+        completion(Timeline(entries: entries, policy: .never))
     }
 
     private func read(date: Date) -> VehicleEntry {
@@ -119,13 +133,13 @@ private struct Card: View {
 
     @ViewBuilder
     private func roundAction(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
-        let label = VStack(spacing: 5) {
+        let label = VStack(spacing: 4) {
             ZStack {
                 Circle().fill(active ? accent : tile)
-                icon(iconName, size: 18).foregroundStyle(active ? Color.white : ink)
+                icon(iconName, size: 17).foregroundStyle(active ? Color.white : ink)
             }
-            .frame(width: 32, height: 32)
-            Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(width: 30, height: 30)
+            Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
@@ -145,37 +159,80 @@ private struct Card: View {
         return CGFloat(min(100, max(0, percent)) / 100)
     }
 
+    /// 门窗未关、控车成功统一用红色，深色模式提亮一档保证对比度。
+    private var danger: Color {
+        dark ? Color(red: 1, green: 0.44, blue: 0.44) : Color(red: 0.79, green: 0.10, blue: 0.14)
+    }
+
+    /// 控车成功后三分钟内才显示徽标。
+    private var controlNote: String? {
+        guard let text = item.controlNote, !text.isEmpty else { return nil }
+        guard let at = item.controlAt else { return text }
+        let elapsed = entry.date.timeIntervalSince1970 - at
+        return elapsed >= 0 && elapsed < 180 ? text : nil
+    }
+
+    private func controlBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .bold))
+            .lineLimit(1)
+            .foregroundStyle(danger)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Capsule().fill(danger.opacity(0.12)))
+            .overlay(Capsule().strokeBorder(danger.opacity(0.6), lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+
+    /// 更新时间右侧并排的状态胶囊：关门关窗为墨色，任一未关直接红字点名位置。
+    private func sealChip(_ text: String?, open: Bool) -> some View {
+        let label = text.flatMap { $0.isEmpty ? nil : $0 } ?? "门窗 —"
+        return Text(label)
+            .font(.system(size: 9, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.66)
+            .foregroundStyle(open ? danger : ink)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(open ? danger.opacity(0.14) : tile, in: Capsule())
+            .accessibilityHidden(true)
+    }
+
     private var mediumTop: some View {
-        HStack(alignment: .center, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .center, spacing: 6) {
+            // 左列不设固定尺寸，靠 layoutPriority 抢宽度：车图放大后也不会把续航挤成空块。
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(rangeNumber).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text("km").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                    Text(rangeNumber)
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Text("km").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
                 }
-                Text("预估续航").font(.system(size: 10)).foregroundStyle(muted)
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Text("预估续航").font(.system(size: 10)).foregroundStyle(muted).lineLimit(1)
+                    if let note = controlNote { controlBadge(note) }
+                }
+                HStack(spacing: 5) {
                     ZStack(alignment: .leading) {
                         Capsule().fill(tile)
-                        Capsule().fill(accent).frame(width: 108 * socFraction)
+                        Capsule().fill(accent).frame(width: 100 * socFraction)
                     }
-                    .frame(width: 108, height: 6).accessibilityHidden(true)
-                    Text(item.soc ?? "—").font(.system(size: 16, weight: .bold)).monospacedDigit()
+                    .frame(width: 100, height: 6).accessibilityHidden(true)
+                    Text(item.soc ?? "—").font(.system(size: 15, weight: .bold)).monospacedDigit().lineLimit(1)
                 }
-                Text("更新时间 " + (item.updatedAt ?? "—")).font(.system(size: 10)).foregroundStyle(muted)
+                HStack(spacing: 5) {
+                    Text("更新 " + (item.updatedAt ?? "—"))
+                        .font(.system(size: 9)).foregroundStyle(muted).lineLimit(1)
+                    sealChip(item.windowState, open: item.windowOpen == true)
+                    sealChip(item.doorState, open: item.doorOpen == true)
+                }
             }
-            .fixedSize(horizontal: true, vertical: true)
-            Spacer(minLength: 2)
-            // 车图放在右侧空白区居中：fixedSize 防止被垂直压缩导致顶部落不到，offset 下移避开卡片上边缘。
+            .layoutPriority(1)
+            Spacer(minLength: 0)
             if let car = carImage {
                 Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: 88, height: 50)
-                    .fixedSize()
-                    .offset(y: 4)
+                    .frame(width: 104, height: 58)
                     .accessibilityHidden(true)
             }
-            Spacer(minLength: 2)
         }
-        .frame(height: 90)
+        .frame(height: 84)
     }
 
     /// 车辆图优先取资源目录，缺失时回退到同目录 PNG 文件，避免整块变问号。
@@ -290,13 +347,19 @@ private struct Card: View {
         .font(.system(size: 11)).lineLimit(1)
     }
 
+    /// 卡片透明度：0 完全不透明，100 完全透到壁纸。
+    private var surfaceAlpha: Double {
+        let percent = min(100, max(0, item.opacity ?? 100))
+        return 1 - percent / 100
+    }
+
     var body: some View {
         let content = VStack(alignment: .leading, spacing: family == .systemMedium ? 0 : family == .systemLarge ? 7 : 3) {
             if family == .systemMedium {
                 mediumTop
-                Spacer(minLength: 5)
+                Spacer(minLength: 2)
                 Rectangle().fill(tile).frame(height: 1)
-                Spacer(minLength: 5)
+                Spacer(minLength: 2)
                 mediumActions
             } else {
                 header
@@ -330,8 +393,8 @@ private struct Card: View {
         .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
         .accessibilityLabel("LM16W")
         if #available(iOSApplicationExtension 17.0, *) {
-            content.containerBackground(background, for: .widget)
-        } else { content.background(background) }
+            content.containerBackground(background.opacity(surfaceAlpha), for: .widget)
+        } else { content.background(background.opacity(surfaceAlpha)) }
     }
 }
 

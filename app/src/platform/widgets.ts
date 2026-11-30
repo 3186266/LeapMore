@@ -1,4 +1,5 @@
 import type { PreparationPreset } from '../data/cloud/preparation';
+import { readSetting } from '../data/localDatabase';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface DesktopState {
@@ -27,6 +28,24 @@ interface DesktopState {
   canControl: boolean;
   canTrunk: boolean;
   canFind: boolean;
+  doorState: string;
+  doorOpen: boolean;
+  windowState: string;
+  windowOpen: boolean;
+  controlNote: string;
+  controlAt: number;
+  opacity: number;
+}
+/** 控车成功后三分钟内，桌面卡片在预估续航旁挂「控车成功」徽标。 */
+const controlNoteWindow = 180_000;
+let controlSuccessAt = 0;
+export function markControlSuccess() { controlSuccessAt = Date.now(); }
+export function recentControlSuccess() { return Date.now() - controlSuccessAt < controlNoteWindow ? controlSuccessAt : 0; }
+export const widgetOpacityKey = 'widget-opacity';
+export const widgetOpacityChanged = 'widget-settings-changed';
+export function readWidgetOpacity() {
+  const raw = Number(readSetting(widgetOpacityKey, 100));
+  return Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 100;
 }
 export type WidgetControlRequest = { action: string; vehicle: string };
 type QuickTarget = { id: string; title: string; preset: boolean };

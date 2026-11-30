@@ -14,6 +14,7 @@ import { allowsPreheat, preheatSchedulesKey, samePreheatPlan } from '../../data/
 import { biometricAvailabilityKey, defaultOperationAuth, forgetOperationPin, operationAuth, operationAuthKey, readOperationPin, rememberOperationPin, validOperationPin } from '../../platform/operationAuth';
 import type { OperationMode } from '../../platform/operationAuth';
 import { biometricsAvailable } from '../../platform/secure';
+import { markControlSuccess } from '../../platform/widgets';
 
 export type Command = { kind: RemoteCommand['kind']; title: string; description?: string; icon: IconName;
   stillRequested?: () => boolean; remote?: RemoteCommand; apply?: () => void; onComplete?: () => void };
@@ -122,10 +123,12 @@ function useCommandModel(onClose?: () => void) {
   const after = (delay: number, action: () => void) => timers.current.push(setTimeout(action, delay));
   function complete(next: Command, step: 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved') {
     next.onComplete?.();
-    // 控车成功后立即回读一次车况，确保门锁/后备箱等状态来自车辆上报而不是本地乐观值。
-    void latest.current.refresh();
+    // 先把「控车成功」写进桌面卡片快照，再回读车况：回读结果一到，卡片会带着新车门车窗状态再刷一次。
+    markControlSuccess();
     setStep(step);
     after(880, close);
+    // 控车成功后立即回读一次车况，确保门锁/后备箱等状态来自车辆上报而不是本地乐观值。
+    void latest.current.refresh();
   }
   async function sendLive(next: Command, password: string, saved: boolean, authMode: OperationMode, signal: AbortSignal) {
     const m = latest.current;

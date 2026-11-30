@@ -7,7 +7,9 @@ import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { ControlNotice } from './commands';
 import { chargeLabels, useVehicleControls } from './controls';
-import { widgetBridge } from '../../platform/widgets';
+import { sealsSnapshot } from './VehicleSeals';
+import { readWidgetOpacity, recentControlSuccess, widgetOpacityChanged, widgetOpacityKey, widgetBridge } from '../../platform/widgets';
+import { saveSetting } from '../../data/localDatabase';
 import type { WidgetControlRequest } from '../../platform/widgets';
 
 type WidgetSize = 'small' | 'medium' | 'large';
@@ -30,6 +32,15 @@ const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.mode 
 
 export function PublishWidget() {
   const { current, range, state, model, commands, controls } = useWidgetData();
+  const [, bump] = useState(0);
+  const seals = sealsSnapshot(current.doors, current.windowStates, commands.trunk, commands.locked);
+  const note = recentControlSuccess();
+  const opacity = readWidgetOpacity();
+  useEffect(() => {
+    const refresh = () => bump(tick => tick + 1);
+    window.addEventListener(widgetOpacityChanged, refresh);
+    return () => window.removeEventListener(widgetOpacityChanged, refresh);
+  }, []);
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
     soc: value(current.soc) + (current.soc !== null ? '%' : ''),
@@ -43,6 +54,8 @@ export function PublishWidget() {
     lockAction: controls[0].label, climateAction: controls[1].label, trunkAction: controls[2].label, findAction: controls[3].label,
     simulated: model.simulated, canLock: controls[0].enabled, canControl: controls[1].enabled,
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
+    doorState: seals.doorText, doorOpen: seals.doorOpen, windowState: seals.windowText, windowOpen: seals.windowOpen,
+    controlNote: note ? '控车成功' : '', controlAt: Math.floor(note / 1000), opacity,
   } : null;
   const serialized = JSON.stringify(summary);
   const ready = model.booted && commands.demoControlsReady && (!summary || model.simulated || model.mode === 'ha' || model.controlStateReady || model.scenario === 'offline');
@@ -101,11 +114,24 @@ export function WidgetControl({ request }: { request: WidgetControlRequest }) {
   </Sheet>;
 }
 
+/** 把十六进制色按透明度转成 rgba，用于预览里的半透明卡片背景。 */
+function tint(hex: string, alpha: number) {
+  const raw = hex.replace('#', '');
+  const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw;
+  const r = parseInt(full.slice(0, 2), 16), g = parseInt(full.slice(2, 4), 16), b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 100) / 100})`;
+}
+
 export function WidgetPreview() {
   const [size, setSize] = useState<WidgetSize>('medium');
   const [params] = useSearchParams();
   const { current, range, state, model, commands, controls } = useWidgetData();
-  const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
+  const [opacity, setOpacity] = useState(readWidgetOpacity);
+  const palette = widgetPalette[model.colorScheme];
+  const colors = Object.fromEntries(Object.entries(palette).map(([role, color]) => ['--widget-' + role, color]));
+  if (opacity > 0) colors['--widget-surface'] = tint(palette.surface, 1 - opacity / 100);
+  const seals = sealsSnapshot(current.doors, current.windowStates, commands.trunk, commands.locked);
+  const note = recentControlSuccess() > 0;
   const stat = (v: string, unit: string, label: string) => <div className="widget-stat"><strong className="num">{v}<small>{v === '—' && unit === '%' ? '' : unit}</small></strong><span>{label}</span></div>;
   const logo = <img className="widget-logo" src={asset('leaplink-icon-simple.png')} alt="" />;
   const car = <img className="widget-car" src={asset('leapmore-widget-car.png')} alt="" />;
@@ -116,15 +142,23 @@ export function WidgetPreview() {
   const charge = <span className="widget-charge-state" data-status={current.charging}><Icon name={current.charging === 'charging' ? 'bolt' : 'plug'} size={12} />{chargeLabels[current.charging]}</span>;
   const meter = (v: number | null, label: string, icon: 'battery' | 'fuel') => <div className={'widget-level ' + icon}>
     <span><Icon name={icon} size={15} />{label}</span><div className="widget-meter"><i style={{ width: (v ?? 0) + '%' }} /></div><b>{value(v)}{v !== null && '%'}</b></div>;
+  function changeOpacity(next: number) {
+    setOpacity(next);
+    saveSetting(widgetOpacityKey, next);
+    window.dispatchEvent(new Event(widgetOpacityChanged));
+  }
   return <><AppBar title="桌面卡片预览" back={params.get('from') === 'mine' ? '/mine' : '/home'} /><div className="page no-nav widget-page">
     <Seg current={size} options={[[ 'small', '小 · 2×2'], ['medium', '中 · 4×2'], ['large', '大 · 4×4']]} choose={setSize} label="卡片尺寸" />
     <ControlNotice />
     <div className="widget-desktop"><section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
       {size === 'medium' ? <div className="widget-medium-top">
-        <div><div className="widget-big-range">{value(range)}<small>km</small></div>
-          <div className="widget-small-label">预估续航</div>
+        <div className="widget-medium-info"><div className="widget-big-range">{value(range)}<small>km</small></div>
+          <div className="widget-range-line"><span className="widget-small-label">预估续航</span>
+            {note && <span className="widget-control-note">控车成功</span>}</div>
           <div className="widget-battery-line"><i style={{ width: Math.min(100, Math.max(0, current.soc ?? 0)) + '%' }} /><b>{value(current.soc)}{current.soc !== null && '%'}</b></div>
-          <div className="widget-small-label">更新时间 {clock(current.at)}</div></div>
+          <div className="widget-update-line"><span className="widget-small-label">更新 {clock(current.at)}</span>
+            <span className={'widget-seal' + (seals.windowOpen ? ' open' : '')}>{seals.windowText}</span>
+            <span className={'widget-seal' + (seals.doorOpen ? ' open' : '')}>{seals.doorText}</span></div></div>
         {car}</div> :
       <div className="widget-range"><div>{stat(value(range), ' km', current.rangeLabel)}
         {size !== 'small' && <span className="widget-state">{state}</span>}</div>{size !== 'large' && stat(value(current.soc), '%', '电量')}
@@ -140,5 +174,11 @@ export function WidgetPreview() {
         <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
           <Icon name={c.icon} /><span>{c.label}</span></button>)}</div>
     </section><div className="widget-caption">LeapMore</div></div>
+    <div className="card widget-opacity-card">
+      <div className="widget-opacity-head"><strong>卡片透明度</strong><output>{opacity}%</output></div>
+      <input className="slide widget-opacity-range" type="range" min={0} max={100} step={5} value={opacity}
+        aria-label="小组件透明度" aria-valuetext={opacity + '%'} onChange={e => changeOpacity(e.currentTarget.valueAsNumber)} />
+      <p className="tiny muted">0% 为不透明，100% 完全透出壁纸。返回桌面后小组件会自动刷新。</p>
+    </div>
   </div></>;
 }

@@ -23,9 +23,33 @@ function doorSummary(doors: (boolean | null)[], trunk: boolean | null) {
 }
 
 /** 车型未上报四门独立开合信号时，用车门锁状态兜底，避免整屏“状态未知”。 */
-function doorFallback(doors: (boolean | null)[], locked: boolean | null) {
+function doorFallback(doors: (boolean | null)[], locked: boolean | null | undefined) {
   const missing = doors.every(value => value === null || value === undefined);
   return missing && locked !== null && locked !== undefined ? locked : null;
+}
+
+export type SealsSnapshot = { doorText: string; doorOpen: boolean; windowText: string; windowOpen: boolean };
+
+/** 桌面卡片用的门窗摘要：关门关窗给一句话，有未关的直接点名位置。 */
+export function sealsSnapshot(
+  doors: (boolean | null)[] | undefined, windows: (boolean | null)[] | undefined,
+  trunk: boolean | null | undefined, locked: boolean | null | undefined,
+): SealsSnapshot {
+  const doorList = doors ?? [null, null, null, null];
+  const windowList = windows ?? [null, null, null, null];
+  const fallback = doorFallback(doorList, locked);
+  const openDoors = doorList.flatMap((open, index) => open === true ? [doorNames[index] + '门'] : []);
+  if (trunk === true) openDoors.push('后备箱');
+  const openWindows = windowList.flatMap((open, index) => open === true ? [windowNames[index] + '窗'] : []);
+  const doorOpen = fallback !== null ? !fallback : openDoors.length > 0;
+  const doorText = fallback !== null ? (fallback ? '车门已锁' : '车门未锁') :
+    openDoors.length === 1 ? openDoors[0] + '未关' :
+    openDoors.length > 1 ? (openDoors.length > 2 ? openDoors.length + '处未关' : openDoors.join('、') + '未关') :
+    doorList.every(open => open === false) ? '车门已关' : '车门未知';
+  const windowText = openWindows.length === 1 ? openWindows[0] + '未关' :
+    openWindows.length > 1 ? (openWindows.length > 2 ? openWindows.length + '窗未关' : openWindows.join('、') + '未关') :
+    windowList.every(open => open === false) ? '车窗已关' : '车窗未知';
+  return { doorText, doorOpen, windowText, windowOpen: openWindows.length > 0 };
 }
 
 /** 首页常驻的门窗状态卡片，不折叠、不收纳到控制页。 */
