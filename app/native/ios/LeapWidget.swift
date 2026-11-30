@@ -148,24 +148,23 @@ private struct Card: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(rangeNumber).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(rangeNumber).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
                     Text("km").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
                 }
                 Text("预估续航").font(.system(size: 10)).foregroundStyle(muted)
                 HStack(spacing: 6) {
-                    GeometryReader { proxy in
-                        Capsule().fill(tile).overlay(alignment: .leading) {
-                            Capsule().fill(accent).frame(width: proxy.size.width * socFraction)
-                        }
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(tile)
+                        Capsule().fill(accent).frame(width: 112 * socFraction)
                     }
-                    .frame(height: 6).accessibilityHidden(true)
-                    Text(item.soc ?? "—").font(.system(size: 17, weight: .bold)).monospacedDigit()
+                    .frame(width: 112, height: 6).accessibilityHidden(true)
+                    Text(item.soc ?? "—").font(.system(size: 16, weight: .bold)).monospacedDigit()
                 }
                 Text("更新时间 " + (item.updatedAt ?? "—")).font(.system(size: 10)).foregroundStyle(muted)
             }
             Spacer(minLength: 0)
-            Image("widget_car").renderingMode(.original).resizable().scaledToFit()
-                .frame(maxWidth: 155, maxHeight: 78).accessibilityHidden(true)
+            Image("widget_car").renderingMode(.original).resizable().aspectRatio(contentMode: .fit)
+                .frame(width: 128, height: 64).accessibilityHidden(true)
         }
     }
 
@@ -273,23 +272,13 @@ private struct Card: View {
         .font(.system(size: 11)).lineLimit(1)
     }
 
-    @ViewBuilder
     var body: some View {
-        if family == .systemMedium {
-            let content = VStack(alignment: .leading, spacing: 9) {
+        let content = VStack(alignment: .leading, spacing: family == .systemMedium ? 9 : family == .systemLarge ? 7 : 3) {
+            if family == .systemMedium {
                 mediumTop
                 Rectangle().fill(tile).frame(height: 1)
                 mediumActions
-            }
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
-            if #available(iOSApplicationExtension 17.0, *) {
-                content.containerBackground(background, for: .widget)
-            } else { content.background(background) }
-        } else {
-            let content = VStack(alignment: .leading, spacing: family == .systemLarge ? 7 : 3) {
+            } else {
                 header
                 if family == .systemLarge {
                     VStack(spacing: 5) {
@@ -313,13 +302,16 @@ private struct Card: View {
                 }
                 actions
             }
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
-            if #available(iOSApplicationExtension 17.0, *) {
-                content.containerBackground(background, for: .widget)
-            } else { content.padding(10).background(background) }
         }
+        .foregroundStyle(ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.horizontal, family == .systemMedium ? 12 : 0)
+        .padding(.vertical, family == .systemMedium ? 10 : 0)
+        .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
+        .accessibilityLabel("LM16W")
+        if #available(iOSApplicationExtension 17.0, *) {
+            content.containerBackground(background, for: .widget)
+        } else { content.background(background) }
     }
 }
 

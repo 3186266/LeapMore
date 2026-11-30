@@ -11,6 +11,7 @@ import { ParkingPhoto, mapPoint } from './Location';
 import { AmapView, homeMapAnchor } from './AmapView';
 import { useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
+import { SealsCard } from './VehicleSeals';
 
 function Meter({ percent, icon, range }: { percent: number | null; icon: 'battery' | 'fuel'; range?: number | null }) {
   return <div className="dual-col"><div className="dual-head"><Icon name={icon} size={16} /><b className="num">{value(percent)}{percent !== null && '%'}</b>
@@ -128,6 +129,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     </div>
     <div className="home-cards">
       <ControlNotice />
+      <SealsCard />
       {model.simulated && model.scenario === 'stale' && <Hint kind="warn" icon="clock">数据可能过期 · 38 分钟前</Hint>}
       <div className="grid2">
         <section className="card climate"><div className="ch-top"><Link to="/climate"><div className="temp-main num">{value(v.inside, 1)}<i>℃</i></div><div className="temp-label">车内温度</div></Link>

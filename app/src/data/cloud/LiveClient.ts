@@ -266,10 +266,21 @@ function climateSetpoint(raw: Record<string, unknown>) {
   return null;
 }
 
-/** 车门/车窗开关位：0=关闭，1/2=打开；未上报返回 null。 */
-function openState(raw: Record<string, unknown>, id: string): boolean | null {
-  const value = rawNum(raw, id);
-  return value === 0 ? false : value === 1 || value === 2 ? true : null;
+/** 车门/车窗开关位：0=关闭，1/2=打开；兼容布尔、字符串和具名信号；未上报返回 null。 */
+function openState(raw: Record<string, unknown>, ids: string | string[]): boolean | null {
+  for (const id of Array.isArray(ids) ? ids : [ids]) {
+    const reading = raw[id];
+    if (typeof reading === 'boolean') return reading;
+    if (typeof reading === 'string') {
+      const text = reading.trim().toLowerCase();
+      if (text === 'true' || text === 'open' || text === 'opened' || text === '1') return true;
+      if (text === 'false' || text === 'closed' || text === 'close' || text === '0') return false;
+    }
+    const value = num(reading);
+    if (value === 0) return false;
+    if (value === 1 || value === 2) return true;
+  }
+  return null;
 }
 
 function mapVehicle(raw: Record<string, unknown>): Vehicle {
@@ -308,7 +319,12 @@ function mapState(vehicleId: string, vin: string, payload: Record<string, unknow
   const windowPercent = ['644', '865', '645', '866'].map(id => rawNum(raw, id)).map(value => value !== null && value >= 0 && value <= 100 ? value : null);
   const windows = ['1693', '1694', '1695', '1696'].map((id, i) => rawNum(raw, id) ?? windowPercent[i] ?? null);
   const windowStates = windowPercent.map((percent, i) => percent !== null ? percent > 0 : windows[i] !== null ? windows[i]! > 0 : null);
-  const doors = ['1277', '1278', '1279', '1280'].map(id => openState(raw, id));
+  const doors = [
+    openState(raw, ['1277', 'lbcmDriverDoorStatus', 'driverDoorStatus', 'leftFrontDoorStatus']),
+    openState(raw, ['1278', 'rbcmDriverDoorStatus', 'passengerDoorStatus', 'rightFrontDoorStatus']),
+    openState(raw, ['1279', 'lbcmLeftRearDoorStatus', 'leftRearDoorStatus']),
+    openState(raw, ['1280', 'rbcmRightRearDoorStatus', 'rightRearDoorStatus']),
+  ];
   if (!(t03 ? hasT03Telemetry(raw) : Object.keys(raw).some(key => /^\d+$/.test(key)))) throw new ServiceFailure('empty');
   const tirePressureKpa = ['2646', '2653', '2660', '2667'].map(id => rawNum(raw, id));
   const plug = rawNum(raw, '47');
