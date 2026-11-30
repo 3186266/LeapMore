@@ -2,11 +2,6 @@ name: iOS IPA
 
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: 'macOS runner label'
-        required: false
-        default: 'macos-14'
   push:
     tags: ['v*']
 
@@ -15,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-14' }}
+    runs-on: macos-15
     timeout-minutes: 40
     defaults:
       run:
