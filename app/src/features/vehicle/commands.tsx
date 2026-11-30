@@ -124,7 +124,8 @@ function useCommandModel(onClose?: () => void) {
   function complete(next: Command, step: 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved') {
     next.onComplete?.();
     // 先把「控车成功」写进桌面卡片快照，再回读车况：回读结果一到，卡片会带着新车门车窗状态再刷一次。
-    markControlSuccess();
+    // 充电计划、预热预约属于配置类操作，不算控车，不挂这个徽标。
+    if (!['charge', 'preheat', 'prepareSchedule'].includes(next.kind)) markControlSuccess();
     setStep(step);
     after(880, close);
     // 控车成功后立即回读一次车况，确保门锁/后备箱等状态来自车辆上报而不是本地乐观值。
