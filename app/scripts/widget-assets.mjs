@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { widgetVectorSvg } from './widget-vector.mjs';
 
@@ -45,14 +45,16 @@ function iosImage(name, extension) {
   return join(folder, filename);
 }
 
-// 车辆图按 1x/2x/3x 三档输出，中号卡片 132pt 宽在 @3x 下需要 396px 以上。
+// 车辆图按 1x/2x/3x 三档输出，物理像素分别对应 180/360/540 宽，避免高倍率设备放大糊掉。
 function iosCarImage() {
   const folder = join(destination, 'widget_car.imageset');
   mkdirSync(folder, { recursive: true });
-  const source = 'public/assets/leapmore-widget-car.png';
+  const scaled = 'public/assets/widget-car';
+  const fallback = 'public/assets/leapmore-widget-car.png';
   for (const scale of [1, 2, 3]) {
     const filename = scale === 1 ? 'widget_car.png' : `widget_car@${scale}x.png`;
-    cpSync(source, join(folder, filename));
+    const source = join(scaled, `car@${scale}x.png`);
+    cpSync(existsSync(source) ? source : fallback, join(folder, filename));
   }
   writeFileSync(join(folder, 'Contents.json'), JSON.stringify({
     images: [

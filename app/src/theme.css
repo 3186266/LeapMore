@@ -1346,7 +1346,7 @@ html[data-theme="dark"] .hero { background-color: #101820; }
 .widget-medium-top .widget-battery-line { position: relative; }
 .widget-medium-top .widget-battery-line i { flex: 1; }
 .widget-medium-top .widget-battery-line b { font-size: 16px; }
-.widget-car { width: 38%; max-height: 56px; object-fit: contain; margin: 4px 10px 0 0; }
+.widget-car { width: 36%; max-height: 54px; object-fit: contain; margin: 5px 10px 0 0; }
 
 /* 首页门窗状态常驻卡片 */
 .seals-card { padding: 14px 16px 12px; }

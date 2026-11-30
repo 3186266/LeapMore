@@ -168,7 +168,7 @@ private struct Card: View {
             // 车图放在右侧空白区居中：fixedSize 防止被垂直压缩导致顶部落不到，offset 下移避开卡片上边缘。
             if let car = carImage {
                 Image(uiImage: car).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: 100, height: 50)
+                    .frame(width: 88, height: 50)
                     .fixedSize()
                     .offset(y: 4)
                     .accessibilityHidden(true)
