@@ -62,7 +62,10 @@ export function PublishWidget() {
     controlNote: note ? '控车成功' : '', controlAt: Math.floor(note / 1000), opacity,
   } : null;
   const serialized = JSON.stringify(summary);
-  const ready = model.booted && commands.demoControlsReady && (!summary || model.simulated || model.mode === 'ha' || model.controlStateReady || model.scenario === 'offline');
+  // 只要手里有车况摘要就发布，不再把 controlStateReady 当硬门槛：
+  // 车况查询一旦抖动（限流 1023 / 断网 / 会话续期中），卡片会整个停更变成空白。
+  // 摘要本身已带 state（「车况读取失败」「数据过期」），有内容总比空白好。
+  const ready = model.booted && commands.demoControlsReady && (!!summary || model.simulated || model.mode === 'ha' || model.scenario === 'offline');
   useEffect(() => {
     if (!ready) return;
     const next = JSON.parse(serialized) as typeof summary;
