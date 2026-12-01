@@ -120,6 +120,7 @@ private struct Card: View {
 
     /// 卡片的显示 key → 直控动作。能映射到的走 intent 不打开 App，
     /// 映射不到的（例如「刷新车况」）继续用 Link 跳 App。
+    @available(iOSApplicationExtension 16.0, *)
     private func directAction(_ key: String) -> QuickVehicleAction? {
         switch key {
         case "lock": return .lockToggle
@@ -147,7 +148,7 @@ private struct Card: View {
         .foregroundStyle(active ? accent : ink)
         .frame(maxWidth: .infinity, minHeight: small ? 34 : 38)
         .background(active ? selected : tile, in: RoundedRectangle(cornerRadius: 11))
-        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 16.0, *), permitted == true, !entry.stale,
            let target = quickTarget, let direct = directAction(key) {
             // 不打开 App：intent 在扩展进程里跑 quick.js 直连零跑。
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
@@ -169,7 +170,7 @@ private struct Card: View {
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
-        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 16.0, *), permitted == true, !entry.stale,
            let target = quickTarget, let direct = directAction(key) {
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
         } else if permitted == true, !entry.stale,
@@ -434,7 +435,7 @@ private struct Card: View {
 
 /// 桌面卡片的直控入口：不打开 App，在扩展进程里跑 quick.js 直连零跑。
 /// 复用与「控制中心控件」完全相同的执行链路（DirectQuickRuntime + QuickTransport）。
-@available(iOS 16.0, *)
+@available(iOSApplicationExtension 16.0, *)
 struct WidgetVehicleIntent: AppIntent {
     static let title: LocalizedStringResource = "桌面控件车"
     static let openAppWhenRun = false
