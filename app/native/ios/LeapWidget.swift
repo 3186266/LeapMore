@@ -226,7 +226,22 @@ private struct Card: View {
             .accessibilityHidden(true)
     }
 
+    @ViewBuilder
     private var mediumTop: some View {
+        // 占位快照（会话失效 / 未绑车）：中号卡片不显示 state 文本，
+        // 不特殊处理的话整块只剩「—」，用户看到的就是「小组件不显示信息」。
+        if (item.vehicle ?? "").isEmpty {
+            VStack(spacing: 4) {
+                Text(item.state ?? "待同步")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(muted)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.center)
+                Spacer()
+            }
+            .frame(height: 84)
+            .frame(maxWidth: .infinity)
+        } else {
         HStack(alignment: .center, spacing: 6) {
             // 左列不设固定尺寸，靠 layoutPriority 抢宽度：车图放大后也不会把续航挤成空块。
             VStack(alignment: .leading, spacing: 2) {
@@ -267,7 +282,8 @@ private struct Card: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(height: 84)
+            .frame(height: 84)
+        }
     }
 
     /// 车辆图优先取资源目录，缺失时回退到同目录 PNG 文件，避免整块变问号。
