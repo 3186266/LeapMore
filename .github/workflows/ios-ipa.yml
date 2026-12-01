@@ -2,6 +2,11 @@ name: iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label
+        required: false
+        default: macos-26
   push:
     tags: ['v*']
 
@@ -10,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 40
     defaults:
       run:
@@ -20,6 +25,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Install build dependencies
         run: |
           npm install --global pnpm@11.29.0
