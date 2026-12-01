@@ -2,7 +2,7 @@ import type { PreparationPreset } from '../data/cloud/preparation';
 import { readSetting } from '../data/localDatabase';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-interface DesktopState {
+export interface DesktopState {
   vehicle: string;
   quickTarget: string;
   soc: string;
