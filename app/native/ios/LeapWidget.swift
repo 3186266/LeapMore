@@ -148,7 +148,7 @@ private struct Card: View {
         .foregroundStyle(active ? accent : ink)
         .frame(maxWidth: .infinity, minHeight: small ? 34 : 38)
         .background(active ? selected : tile, in: RoundedRectangle(cornerRadius: 11))
-        if #available(iOSApplicationExtension 16.0, *), permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
            let target = quickTarget, let direct = directAction(key) {
             // 不打开 App：intent 在扩展进程里跑 quick.js 直连零跑。
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
@@ -170,7 +170,7 @@ private struct Card: View {
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
-        if #available(iOSApplicationExtension 16.0, *), permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
            let target = quickTarget, let direct = directAction(key) {
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
         } else if permitted == true, !entry.stale,
