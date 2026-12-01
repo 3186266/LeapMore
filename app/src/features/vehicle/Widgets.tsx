@@ -10,7 +10,7 @@ import { chargeLabels, useVehicleControls } from './controls';
 import { sealsSnapshot } from './VehicleSeals';
 import { readWidgetOpacity, recentControlSuccess, widgetOpacityChanged, widgetOpacityKey, widgetBridge } from '../../platform/widgets';
 import { saveSetting } from '../../data/localDatabase';
-import type { WidgetControlRequest } from '../../platform/widgets';
+import type { WidgetControlRequest, DesktopState } from '../../platform/widgets';
 
 type WidgetSize = 'small' | 'medium' | 'large';
 function useWidgetData() {
@@ -30,18 +30,22 @@ function useWidgetData() {
 }
 const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.mode === 'cloud' ? model.cloudKey : model.mode + ':' + model.vehicleId;
 
-export function PublishWidget() {
-  const { current, range, state, model, commands, controls } = useWidgetData();
-  const [, bump] = useState(0);
-  const seals = sealsSnapshot(current.doors, current.windowStates, commands.trunk, commands.locked);
-  const note = recentControlSuccess();
-  const opacity = readWidgetOpacity();
-  useEffect(() => {
-    const refresh = () => bump(tick => tick + 1);
-    window.addEventListener(widgetOpacityChanged, refresh);
-    return () => window.removeEventListener(widgetOpacityChanged, refresh);
-  }, []);
-  const summary = model.vehicle && !model.expired ? {
+// 摘要构造抽成独立函数：预览页改透明度时也要立刻发一次，
+// 否则 PublishWidget 没挂在预览路由上，滑块拖了也不生效。
+function buildSummary(args: {
+  current: ReturnType<typeof useWidgetData>['current'];
+  range: ReturnType<typeof useWidgetData>['range'];
+  state: ReturnType<typeof useWidgetData>['state'];
+  model: ReturnType<typeof useWidgetData>['model'];
+  commands: ReturnType<typeof useWidgetData>['commands'];
+  controls: ReturnType<typeof useWidgetData>['controls'];
+  seals: ReturnType<typeof sealsSnapshot>;
+  note: number;
+  opacity: number;
+}): DesktopState | null {
+  const { current, range, state, model, commands, controls, seals, note, opacity } = args;
+  if (!model.vehicle || model.expired) return null;
+  return {
     vehicle: widgetVehicle(model),
     // 桌面直控要用的 quick target id，和 QuickControls 里 publishQuick 的 id 同构：
     // [profileScope, carId, vin]。拿不到（HA / 未登录 / 无 VIN）就是空串，卡片按钮自动回退到跳 App。
@@ -60,11 +64,43 @@ export function PublishWidget() {
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
     doorState: seals.doorText, doorOpen: seals.doorOpen, windowState: seals.windowText, windowOpen: seals.windowOpen,
     controlNote: note ? '控车成功' : '', controlAt: Math.floor(note / 1000), opacity,
-  } : null;
+  };
+}
+
+// 会话失效或没绑车时也要发一张占位快照：否则发布门禁（!!summary || ...）永远不满足，
+// 桌面卡片停在旧数据或空白上，用户看到的就是「小组件不显示信息」。
+// 重装 IPA 会清空钥匙串，登录态随之失效——这是最常见的触发场景。
+function placeholderSummary(model: ReturnType<typeof useWidgetData>['model'], opacity: number): DesktopState {
+  return {
+    vehicle: '', quickTarget: '', soc: '—', range: '— km', rangeLabel: '续航',
+    fuel: '', state: model.expired ? '会话失效 · 打开 App 重新登录' : '未绑定车辆',
+    charging: '未插枪', chargeStatus: 'unknown', power: '', inside: '—℃',
+    locked: '—', odometer: '', updatedAt: clock(0),
+    colorScheme: model.colorScheme, climateOn: false, trunkOpen: false,
+    lockAction: '车锁', climateAction: '空调', trunkAction: '后备厢', findAction: '寻车',
+    simulated: false, canLock: false, canControl: false, canTrunk: false, canFind: false,
+    doorState: '', doorOpen: false, windowState: '', windowOpen: false,
+    controlNote: '', controlAt: 0, opacity,
+  };
+}
+
+export function PublishWidget() {
+  const { current, range, state, model, commands, controls } = useWidgetData();
+  const [, bump] = useState(0);
+  const seals = sealsSnapshot(current.doors, current.windowStates, commands.trunk, commands.locked);
+  const note = recentControlSuccess();
+  const opacity = readWidgetOpacity();
+  useEffect(() => {
+    const refresh = () => bump(tick => tick + 1);
+    window.addEventListener(widgetOpacityChanged, refresh);
+    return () => window.removeEventListener(widgetOpacityChanged, refresh);
+  }, []);
+  const summary = buildSummary({ current, range, state, model, commands, controls, seals, note, opacity })
+    ?? (model.vehicle || model.expired ? placeholderSummary(model, opacity) : null);
   const serialized = JSON.stringify(summary);
-  // 只要手里有车况摘要就发布，不再把 controlStateReady 当硬门槛：
+  // 只要手里有摘要（真实车况或占位）就发布，不再把 controlStateReady 当硬门槛：
   // 车况查询一旦抖动（限流 1023 / 断网 / 会话续期中），卡片会整个停更变成空白。
-  // 摘要本身已带 state（「车况读取失败」「数据过期」），有内容总比空白好。
+  // 摘要本身已带 state（「车况读取失败」「数据过期」「会话失效」），有内容总比空白好。
   const ready = model.booted && commands.demoControlsReady && (!!summary || model.simulated || model.mode === 'ha' || model.scenario === 'offline');
   useEffect(() => {
     if (!ready) return;
@@ -138,7 +174,7 @@ export function WidgetPreview() {
   const colors = Object.fromEntries(Object.entries(palette).map(([role, color]) => ['--widget-' + role, color]));
   if (opacity > 0) colors['--widget-surface'] = tint(palette.surface, 1 - opacity / 100);
   const seals = sealsSnapshot(current.doors, current.windowStates, commands.trunk, commands.locked);
-  const note = recentControlSuccess() > 0;
+  const note = recentControlSuccess();
   const stat = (v: string, unit: string, label: string) => <div className="widget-stat"><strong className="num">{v}<small>{v === '—' && unit === '%' ? '' : unit}</small></strong><span>{label}</span></div>;
   const logo = <img className="widget-logo" src={asset('leaplink-icon-simple.png')} alt="" />;
   const car = <img className="widget-car" src={asset('leapmore-widget-car.png')} alt="" />;
@@ -153,6 +189,10 @@ export function WidgetPreview() {
     setOpacity(next);
     saveSetting(widgetOpacityKey, next);
     window.dispatchEvent(new Event(widgetOpacityChanged));
+    // 预览页没挂 PublishWidget，滑块改完必须自己发一次，否则桌面卡片拿不到新透明度。
+    const nextSummary = buildSummary({ current, range, state, model, commands, controls, seals, note, opacity: next })
+      ?? (model.vehicle || model.expired ? placeholderSummary(model, next) : null);
+    if (nextSummary) void widgetBridge.update(nextSummary);
   }
   return <><AppBar title="桌面卡片预览" back={params.get('from') === 'mine' ? '/mine' : '/home'} /><div className="page no-nav widget-page">
     <Seg current={size} options={[[ 'small', '小 · 2×2'], ['medium', '中 · 4×2'], ['large', '大 · 4×4']]} choose={setSize} label="卡片尺寸" />
