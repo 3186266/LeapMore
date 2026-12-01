@@ -383,8 +383,10 @@ private struct Card: View {
     }
 
     /// 卡片透明度：0 完全不透明，100 完全透到壁纸。
+    /// 默认 0：快照里没带 opacity（旧版本主 App 或 HA 写入）时不能当成 100，
+    /// 否则卡片背景透明度直接归零，整块看起来像「不显示信息」。
     private var surfaceAlpha: Double {
-        let percent = min(100, max(0, item.opacity ?? 100))
+        let percent = min(100, max(0, item.opacity ?? 0))
         return 1 - percent / 100
     }
 
