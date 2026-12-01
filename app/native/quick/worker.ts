@@ -33,7 +33,9 @@ async function execute(action: string, target: string, approval: string) {
   if (!vehicleId || !vin || current.definition?.id !== presetId) throw new RemoteCommandError(invalid);
   const climatePreset = quickClimatePreset(action);
   const windowPosition = action === 'window-close' ? 'closed' : action === 'window-vent' ? 'vent' : null;
-  if (!climatePreset && !windowPosition && !['prepare', 'prepare-2', 'lock-only', 'climate-on', 'climate-off', 'find'].includes(action)) throw new RemoteCommandError(invalid);
+  const toggles = ['lock-toggle', 'climate-toggle', 'trunk', 'trunk-toggle'];
+  if (!climatePreset && !windowPosition && !toggles.includes(action) &&
+      !['prepare', 'prepare-2', 'lock-only', 'climate-on', 'climate-off', 'find'].includes(action)) throw new RemoteCommandError(invalid);
   // A native confirmation is scoped to the exact action, target and configuration shown.
   async function userApproved(method: 'confirm' | 'pin') {
     const challenge = method + ':' + await sha256Hex(JSON.stringify([method, action, current]));
@@ -100,7 +102,10 @@ async function execute(action: string, target: string, approval: string) {
   try {
     const car = (await client.getVehicles()).find(car => car.id === vehicleId && car.vin === vin);
     if (!car) throw new RemoteCommandError(invalid);
-    const commandId = action.startsWith('prepare') ? 360 : action === 'find' ? 120 : action === 'lock-only' ? 110 : windowPosition ? 230 : 170;
+    const commandId = action.startsWith('prepare') ? 360 : action === 'find' ? 120
+      : action === 'lock-only' || action === 'lock-toggle' ? 110
+      : action === 'trunk' || action === 'trunk-toggle' ? 130
+      : windowPosition ? 230 : 170;
     if (!permitsCommand(car, commandId)) throw new RemoteCommandError('此车未授权该操作');
     let command: RemoteCommand;
     if (current.definition) command = { kind: 'prepare', content: preparationContent(current.definition, car) };
@@ -114,6 +119,20 @@ async function execute(action: string, target: string, approval: string) {
       if (action === 'lock-only') {
         if (fresh && state.locked === true) { QuickHost.finish('车辆已上锁', ''); return; }
         command = {kind:'lock', locked:true};
+      } else if (action === 'lock-toggle') {
+        // 桌面卡片显示什么就切到反面：状态读不到时不做猜测，直接让用户去 App 看一眼。
+        if (!fresh || state.locked == null) throw new RemoteCommandError('车锁状态未知，请打开 App 刷新车况');
+        command = {kind:'lock', locked: !state.locked};
+      } else if (action === 'trunk' || action === 'trunk-toggle') {
+        // 桌面卡片的后备厢按钮是按当前态取反的开关，卡片显示「开后」就关、显示「关后」就开。
+        if (!fresh || state.trunkOpen == null) throw new RemoteCommandError('后备厢状态未知，请打开 App 刷新车况');
+        command = {kind:'trunk', open: !state.trunkOpen};
+      } else if (action === 'climate-toggle') {
+        if (!fresh || state.climateOn == null) throw new RemoteCommandError('空调状态未知，请打开 App 刷新车况');
+        const on = !state.climateOn;
+        command = on
+          ? {kind:'climate', on: true, temp: state.climateTempC ?? 24, fan: state.climateFan && state.climateFan <= 7 ? state.climateFan : 3, mode:'cool'}
+          : {kind:'climate', on: false, temp: state.climateTempC ?? 24, fan: state.climateFan && state.climateFan <= 7 ? state.climateFan : 3, mode:'cool'};
       } else {
         const on = action === 'climate-on';
         if (fresh && state.climateOn === on) { QuickHost.finish(on ? '空调已开启' : '空调已关闭', ''); return; }

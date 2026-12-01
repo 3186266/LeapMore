@@ -78,10 +78,14 @@ struct QuickPresetConfiguration: ControlConfigurationIntent {
 @available(iOS 16.0, *)
 enum QuickVehicleAction: String, AppEnum {
     case prepare, climateOn = "climate-on", climateOff = "climate-off", lock = "lock-only", find
+    case lockToggle = "lock-toggle"
+    case climateToggle = "climate-toggle"
+    case trunk, trunkToggle = "trunk-toggle"
     case cool = "climate-cool", heat = "climate-heat", vent = "climate-vent", defrost = "climate-def", windowClose = "window-close", windowVent = "window-vent"
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "快捷控制")
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .prepare: "一键备车", .climateOn: "开启空调", .climateOff: "关闭空调", .lock: "锁车", .find: "鸣笛寻车",
+        .lockToggle: "切换车锁", .climateToggle: "切换空调", .trunk: "后备厢", .trunkToggle: "切换后备厢",
         .cool: "极速降温", .heat: "极速升温", .vent: "快速除味", .defrost: "风挡除霜", .windowClose: "关闭车窗", .windowVent: "车窗通风"
     ]
 }
@@ -142,9 +146,15 @@ extension AppIntent {
             }
             message = "请在 App 内验证操作密码，或为此车保存操作密码后重试"
         }
+        publishFeedback(action, targetID, message)
+        return .result(dialog: "\(message)")
+    }
+
+    /// 记录本次结果并刷新对应控件。
+    func publishFeedback(_ action: QuickVehicleAction, _ targetID: String, _ message: String) {
         LeapWidgetStorage.defaults?.set(["target": targetID, "message": message, "at": Date.now], forKey: QuickControlFeedback.key(action))
         if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: "com.leapmore." + action.rawValue) }
-        return .result(dialog: "\(message)")
+        WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
     }
 }
 

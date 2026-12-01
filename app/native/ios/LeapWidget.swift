@@ -4,6 +4,7 @@ import UIKit
 import WidgetKit
 
 private struct Snapshot: Decodable {
+    var vehicle: String? = nil
     var soc: String? = nil
     var range: String? = nil
     var rangeLabel: String? = nil
@@ -32,6 +33,9 @@ private struct Snapshot: Decodable {
     var controlNote: String? = nil
     var controlAt: Double? = nil
     var opacity: Double? = nil
+    /// 直控目标：quick-targets 里的 id（[profileScope, carId, vin]）。
+    /// 空串表示拿不到绑定信息，按钮回退到「跳 App 控车」。
+    var quickTarget: String? = nil
 }
 private struct VehicleEntry: TimelineEntry {
     let date: Date
@@ -114,6 +118,26 @@ private struct Card: View {
             .clipShape(RoundedRectangle(cornerRadius: side * 0.23)).accessibilityHidden(true)
     }
 
+    /// 卡片的显示 key → 直控动作。能映射到的走 intent 不打开 App，
+    /// 映射不到的（例如「刷新车况」）继续用 Link 跳 App。
+    private func directAction(_ key: String) -> QuickVehicleAction? {
+        switch key {
+        case "lock": return .lockToggle
+        case "climate": return .climateToggle
+        case "trunk": return .trunkToggle
+        case "find": return .find
+        default: return nil
+        }
+    }
+
+    /// 直控可用的前提：主 App 确认过「扩展进程能读到登录态」、有绑定目标、车况不过期。
+    /// 任一不满足就退回跳 App 控车，避免点了之后停在「请先登录」。
+    private var quickTarget: String? {
+        guard let prefs = LeapWidgetStorage.defaults, prefs.bool(forKey: "quick-direct") else { return nil }
+        guard let target = item.quickTarget, !target.isEmpty else { return nil }
+        return target
+    }
+
     @ViewBuilder
     private func action(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
         let label = VStack(spacing: 3) {
@@ -123,9 +147,11 @@ private struct Card: View {
         .foregroundStyle(active ? accent : ink)
         .frame(maxWidth: .infinity, minHeight: small ? 34 : 38)
         .background(active ? selected : tile, in: RoundedRectangle(cornerRadius: 11))
-        if small, #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale {
-            Button(intent: VehicleActionIntent(key)) { label }.buttonStyle(.plain)
-        } else if !small, permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+           let target = quickTarget, let direct = directAction(key) {
+            // 不打开 App：intent 在扩展进程里跑 quick.js 直连零跑。
+            Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
+        } else if permitted == true, !entry.stale,
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }
         } else { label.opacity(0.52) }
@@ -143,7 +169,11 @@ private struct Card: View {
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
-        if permitted == true, let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
+        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+           let target = quickTarget, let direct = directAction(key) {
+            Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
+        } else if permitted == true, !entry.stale,
+                  let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }.buttonStyle(.plain)
         } else { label.opacity(0.5) }
     }
@@ -399,6 +429,28 @@ private struct Card: View {
         if #available(iOSApplicationExtension 17.0, *) {
             content.containerBackground(background.opacity(surfaceAlpha), for: .widget)
         } else { content.background(background.opacity(surfaceAlpha)) }
+    }
+}
+
+/// 桌面卡片的直控入口：不打开 App，在扩展进程里跑 quick.js 直连零跑。
+/// 复用与「控制中心控件」完全相同的执行链路（DirectQuickRuntime + QuickTransport）。
+@available(iOS 16.0, *)
+struct WidgetVehicleIntent: AppIntent {
+    static let title: LocalizedStringResource = "桌面控件车"
+    static let openAppWhenRun = false
+    static let isDiscoverable = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    @Parameter(title: "操作") var action: QuickVehicleAction
+    @Parameter(title: "绑定目标") var targetID: String
+
+    init() {}
+    init(_ action: QuickVehicleAction, _ targetID: String) {
+        self.action = action
+        self.targetID = targetID
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await runVehicleControl(action, targetID: targetID)
     }
 }
 

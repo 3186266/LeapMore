@@ -55,7 +55,12 @@ if host && !host.empty?
 end
 info['NSAppTransportSecurity'] = ats
 Xcodeproj::Plist.write_to_path(info, info_path)
-groups = { 'com.apple.security.application-groups' => ['group.com.leapmore.app'] }
+groups = {
+  'com.apple.security.application-groups' => ['group.com.leapmore.app'],
+  # 桌面卡片和控制中心控件要在扩展进程里自己读登录态和已保存的操作密码，
+  # 只给 app group 不够——SecItem 还需要这条才能跨进程访问同一个钥匙串项。
+  'keychain-access-groups' => ['group.com.leapmore.app'],
+}
 Xcodeproj::Plist.write_to_path(groups, File.join(project_root, 'App', 'LeapMore.entitlements'))
 
 widget_folder = File.join(project_root, 'LeapWidget')

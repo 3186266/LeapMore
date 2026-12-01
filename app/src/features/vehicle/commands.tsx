@@ -159,8 +159,13 @@ function useCommandModel(onClose?: () => void) {
       signal.throwIfAborted();
       accepted = true;
       setStep('accepted');
+      // 云端一受理就把目标态挂上乐观补丁：主界面和桌面卡片立刻前进，
+      // 不用等车端休眠期过完的第一帧上报；被拒再丢弃。
+      m.showAcceptedControl(remote, receipt.before, Date.now());
       after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
-      const deadline = Date.now() + 25_000;
+      // 车端确认只等 12 秒：状态显示已经由乐观补丁接管，这里只负责拿「车端已确认」这一句话。
+      // 再久也只是把账号往 1023 风控上推。
+      const deadline = Date.now() + 12_000;
       const wait = (delay = 1_600) => new Promise<void>((resolve) => {
         const finish = () => { signal.removeEventListener('abort', finish); clearTimeout(timer); resolve(); };
         const timer = setTimeout(finish, delay);
@@ -196,10 +201,11 @@ function useCommandModel(onClose?: () => void) {
         setStep('unconfirmed');
         return;
       }
-      let delay = 650;
+      let delay = 500;
+      let round = 0;
       do {
         await wait(delay);
-        delay = 1_600;
+        delay = 1_200;
         signal.throwIfAborted();
         const ack = client.queryCommand(receipt).catch(() => 'pending' as const);
         if (receipt.planPatch) {
@@ -211,15 +217,22 @@ function useCommandModel(onClose?: () => void) {
             complete(next, configured ? 'saved' : 'confirmed');
             return;
           }
+          round++;
           continue;
         }
-        const observed = client.getState(m.vehicleId, 5_000).then(frame => {
-          if (signal.aborted) return false;
-          m.showControlState(frame);
-          const reported = frame.reportedAt ?? 0;
-          return reported > (receipt.before.reportedAt ?? 0) && reported >= receipt.sentAt - 5_000 &&
-            !matchesRemoteState(remote, receipt.before) && matchesRemoteState(remote, frame);
-        }).catch(() => false);
+        // 车况回读降频到每 3 轮一次：它只是补 ack 缺失时的旁证，
+        // 每轮都打会把账号打到限流，反而让后面的主界面刷新更慢。
+        const observed = round % 3 === 0
+          ? client.getState(m.vehicleId, 5_000).then(frame => {
+            if (signal.aborted) return false;
+            m.showControlState(frame);
+            const reported = frame.reportedAt ?? 0;
+            // 只要是一帧比发送前更新的上报、且已落到目标态就算成功。
+            // 不再要求 reported >= sentAt-5s（车端休眠期凑不出来），
+            // 也不再要求「发送前后状态必须不同」（锁车、关空调这类幂等操作会恒为 false 而误判）。
+            return reported > (receipt.before.reportedAt ?? 0) && matchesRemoteState(remote, frame);
+          }).catch(() => false)
+          : Promise.resolve(false);
         const result = await vehicleFeedback(ack, observed);
         signal.throwIfAborted();
         if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
@@ -228,13 +241,17 @@ function useCommandModel(onClose?: () => void) {
           complete(next, 'confirmed');
           return;
         }
+        round++;
       } while (Date.now() < deadline);
       if (receipt.planPatch) m.refreshChargePlan();
+      // 乐观补丁继续挂着，主界面保持目标态；后台再补一次真实车况。
       void m.refresh();
       setMessage('云端已受理，车辆暂未确认。');
       setStep('unconfirmed');
     } catch (error) {
       if (signal.aborted) return;
+      // 车端明确拒绝时把刚挂上的乐观补丁撤掉，避免界面停在错误目标态。
+      if (accepted) m.dropAcceptedControl(remote);
       if (saved && error instanceof OperationPinRejected) {
         try {
           const prefs = await forgetOperationPin(scope);

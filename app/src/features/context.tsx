@@ -203,6 +203,18 @@ function useModel(widgetControl: boolean) {
       return { key: cloudKey, items: [...items, { command, sentAt, confirmedAt }] };
     });
   }
+  // 云端已受理就先把目标态挂上（confirmedAt 用受理时刻），
+  // 这样桌面卡片和主界面立刻前进到目标状态，不用等车端休眠期过完的第一帧上报。
+  // 车端真实帧一到，awaitingControlEcho 会自动让真实值接管；被拒的话丢弃这次补丁。
+  function showAcceptedControl(command: RemoteCommand, before: CarState, sentAt: number) {
+    showConfirmedControl(command, before, sentAt);
+  }
+  function dropAcceptedControl(command: RemoteCommand) {
+    setControlFeedback(previous => previous ? {
+      key: previous.key,
+      items: previous.items.filter(item => item.command !== command),
+    } : previous);
+  }
   function refreshChargePlan() {
     void qc.invalidateQueries({ queryKey: ['cloud', 'charge-plan', cloudKey] });
   }
@@ -534,7 +546,8 @@ function useModel(widgetControl: boolean) {
     },
     controlStateReady: cloudState.isSuccess,
     tireRange, tireAlerts, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),
-    controlClient, showControlState, showConfirmedControl, refreshChargePlan, expireCloud: () => setCloudExpired(true),
+    controlClient, showControlState, showConfirmedControl, showAcceptedControl, dropAcceptedControl,
+    refreshChargePlan, expireCloud: () => setCloudExpired(true),
     refreshVehicles, vehiclesLoading: cloudVehicles.isFetching, vehiclesError: cloudVehicles.isError, clearLocal, chooseMode, logout,
     rename: (model: Vehicle, name: string) => {
       const key = preferenceKeyFor(model);

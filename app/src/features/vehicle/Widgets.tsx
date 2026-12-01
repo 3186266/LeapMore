@@ -43,6 +43,10 @@ export function PublishWidget() {
   }, []);
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
+    // 桌面直控要用的 quick target id，和 QuickControls 里 publishQuick 的 id 同构：
+    // [profileScope, carId, vin]。拿不到（HA / 未登录 / 无 VIN）就是空串，卡片按钮自动回退到跳 App。
+    quickTarget: model.mode === 'cloud' && model.vehicle.vin
+      ? JSON.stringify([model.profileScope, model.vehicle.id, model.vehicle.vin]) : '',
     soc: value(current.soc) + (current.soc !== null ? '%' : ''),
     range: value(range) + ' km', rangeLabel: current.rangeLabel,
     fuel: current.powertrain === 'reev' ? value(current.fuel) + (current.fuel !== null ? '%' : '') : '',

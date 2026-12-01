@@ -8,10 +8,29 @@ enum DirectQuickVault {
     static func supported(_ key: String) -> Bool {
         key == "leapmotor-session" || key.range(of: "^remote-control:(mode|pin):[0-9a-f]{64}$", options: .regularExpression) != nil
     }
+
+    /// 探测 keychain-access-groups 是否真的被本次签名认可。
+    /// 加了这个 entitlement 之后，如果签名环境不认（ad-hoc / 重签很常见），
+    /// 带 group 的 SecItem 会返回 errSecMissingEntitlement，此时必须退回不带 group 的旧位置，
+    /// 否则主 App 连登录态都写不进去。
+    /// 查询一个不存在的探测项：group 有效 → errSecItemNotFound；group 无效 → errSecMissingEntitlement。
+    static let sharedGroupUsable: Bool = {
+        guard let group = LeapWidgetStorage.group else { return false }
+        let probe: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.leapmore.app.vault",
+            kSecAttrAccount as String: "__leapmore_group_probe__",
+            kSecAttrAccessGroup as String: group,
+            kSecReturnData as String: true,
+        ]
+        let status = SecItemCopyMatching(probe as CFDictionary, nil)
+        return status == errSecItemNotFound || status == errSecSuccess
+    }()
+
     static func query(_ key: String) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.leapmore.app.vault", kSecAttrAccount as String: key]
-        if supported(key), let group = LeapWidgetStorage.group { q[kSecAttrAccessGroup as String] = group }
+        if supported(key), sharedGroupUsable, let group = LeapWidgetStorage.group { q[kSecAttrAccessGroup as String] = group }
         return q
     }
 
@@ -22,7 +41,8 @@ enum DirectQuickVault {
         migrationLock.lock()
         defer { migrationLock.unlock() }
         if migrated { return }
-        guard let group = LeapWidgetStorage.group else { return }
+        // group 不被签名认可时不要迁移：迁过去就等于把可用凭据写进读不出来的位置。
+        guard sharedGroupUsable, let group = LeapWidgetStorage.group else { migrated = true; return }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.leapmore.app.vault"]
         let find = base.merging([kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]) { _, new in new }
         var result: CFTypeRef?
@@ -66,6 +86,7 @@ enum DirectQuickVault {
 
     static func tag(_ value: String) -> Data { Data(SHA256.hash(data: Data(value.utf8))) }
     static func replaceSession(_ previous: String, _ next: String) -> Bool {
+        // 与读取走同一套 query 决策：group 可用就更新共享项，不可用就更新旧位置。
         var q = query("leapmotor-session")
         q[kSecAttrGeneric as String] = tag(previous)
         let update: [String: Any] = [kSecValueData as String: Data(next.utf8), kSecAttrGeneric as String: tag(next)]
@@ -74,7 +95,15 @@ enum DirectQuickVault {
 
     static func read(_ key: String) -> String? {
         guard supported(key) else { return nil }
+        if let value = read(key, group: true) { return value }
+        // 加了 keychain-access-groups 之后万一签名不认这个 group（ad-hoc / 重签环境常见），
+        // 退回不带 group 的旧位置再试一次，保证主 App 的登录态不会因为这次改动失效。
+        return read(key, group: false)
+    }
+
+    private static func read(_ key: String, group shared: Bool) -> String? {
         var q = query(key)
+        if !shared { q.removeValue(forKey: kSecAttrAccessGroup as String) }
         q[kSecReturnData as String] = true
         var value: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }

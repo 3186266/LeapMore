@@ -247,7 +247,14 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             storage.set(data, forKey: "quick-targets")
             if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
         }
-        call.resolve()
+        // 桌面卡片的直控按钮要在扩展进程里自己读登录态和操作密码。
+        // 这里把「直控是否真的可用」写进共享容器：不可用时卡片按钮退回「跳 App 控车」，
+        // 而不是点了之后停在「请先登录」。
+        let direct = DirectQuickVault.sharedGroupUsable && DirectQuickVault.read("leapmotor-session") != nil
+        let changed = storage.bool(forKey: "quick-direct") != direct
+        storage.set(direct, forKey: "quick-direct")
+        if changed { WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle") }
+        call.resolve(["direct": direct])
     }
 
     @objc func take(_ call: CAPPluginCall) {

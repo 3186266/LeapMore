@@ -713,9 +713,11 @@ export class LiveVehicleClient implements VehicleClient {
         throw new RemoteCommandError(verifying ? '零跑未通过操作密码校验。' : '零跑拒绝了本次操作，请检查车辆状态和授权。');
       }
     };
+    // 密码校验和发送前车况回读互不依赖：校验先发出去，回读车况让它在路上，省掉一次往返。
+    // 发送前的「是否驻车 / 座椅加热是否上报」等判断仍然用 before，语义不变。
     const verification = await post('v3/api/appoperate/verifyoperatepwdnew', { vin, oprpwd: password });
-    requireApproval(verification, true);
     signal.throwIfAborted();
+    requireApproval(verification, true);
     await pinVerified?.();
     signal.throwIfAborted();
     const preheat = command.kind === 'preheat'

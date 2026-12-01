@@ -4,6 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface DesktopState {
   vehicle: string;
+  quickTarget: string;
   soc: string;
   range: string;
   rangeLabel: string;

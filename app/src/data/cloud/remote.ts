@@ -142,7 +142,9 @@ export function matchesRemoteState(command: RemoteCommand, state: CarState): boo
 }
 
 export type ConfirmedControl = { command: RemoteCommand; sentAt: number; confirmedAt: number };
-export const controlEchoWindow = 25_000;
+// 驻车休眠时车端上报周期可达数分钟，乐观补丁要一直挂到「真的来了一帧新上报」为止。
+// awaiting 的第二个条件（reportedAt < confirmedAt + 5s）保证新帧一到就撤补丁，所以窗口放大不引入错误值。
+export const controlEchoWindow = 300_000;
 
 export function awaitingControlEcho(state: CarState | undefined, confirmation: ConfirmedControl, now: number) {
   const reportedAt = state?.reportedAt ?? state?.updatedAt ?? 0;
