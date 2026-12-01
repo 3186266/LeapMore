@@ -45,7 +45,9 @@ export function recentControlSuccess() { return Date.now() - controlSuccessAt < 
 export const widgetOpacityKey = 'widget-opacity';
 export const widgetOpacityChanged = 'widget-settings-changed';
 export function readWidgetOpacity() {
-  const raw = Number(readSetting(widgetOpacityKey, 100));
+  // 默认 0（不透明）。之前默认 100 会让全新安装/重装后的卡片背景透明度变成 0，
+  // 看起来像「小组件不显示信息」——localStorage 里没存过这个键时就会踩到。
+  const raw = Number(readSetting(widgetOpacityKey, 0));
   return Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 100;
 }
 export type WidgetControlRequest = { action: string; vehicle: string };
