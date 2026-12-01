@@ -162,92 +162,84 @@ function useCommandModel(onClose?: () => void) {
       // 云端一受理就把目标态挂上乐观补丁：主界面和桌面卡片立刻前进，
       // 不用等车端休眠期过完的第一帧上报；被拒再丢弃。
       m.showAcceptedControl(remote, receipt.before, Date.now());
-      after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
-      // 车端确认只等 12 秒：状态显示已经由乐观补丁接管，这里只负责拿「车端已确认」这一句话。
-      // 再久也只是把账号往 1023 风控上推。
-      const deadline = Date.now() + 12_000;
-      const wait = (delay = 1_600) => new Promise<void>((resolve) => {
-        const finish = () => { signal.removeEventListener('abort', finish); clearTimeout(timer); resolve(); };
-        const timer = setTimeout(finish, delay);
-        signal.addEventListener('abort', finish, { once: true });
-      });
-      if (receipt.preheatTarget || receipt.preparationTarget) {
-        const preparation = receipt.preparationTarget;
-        const key = preparation ? preparationKey(m.cloudKey) : preheatSchedulesKey(m.cloudKey);
-        const readBack = async () => {
-          if (preparation) {
-            const plans = await client.getPreparationSchedules(m.vehicleId, 6_000);
-            signal.throwIfAborted();
-            qc.setQueryData(key, plans);
-            return confirmsPreparation(plans, preparation);
-          }
-          const plans = await client.getPreheatSchedules(m.vehicleId, 6_000);
-          signal.throwIfAborted();
-          qc.setQueryData(key, plans);
-          const target = receipt.preheatTarget!;
-          return plans.some(plan => plan.id === target.id && samePreheatPlan(plan, target));
-        };
-        for (const delay of [1_600, 4_000, 8_000]) {
-          await wait(delay);
-          signal.throwIfAborted();
-          const [result, matched] = await Promise.all([client.queryCommand(receipt).catch(() => 'pending'), readBack().catch(() => false)]);
-          signal.throwIfAborted();
-          if (result === 'failed') throw new RemoteCommandError('车辆未能保存预约。');
-          if (matched) { complete(next, preparation ? 'preparationSaved' : 'preheatSaved'); return; }
-        }
-        void qc.invalidateQueries({ queryKey: key });
-        void m.refresh();
-        setMessage('云端已受理，暂未读到一致的预约。');
-        setStep('unconfirmed');
-        return;
-      }
-      let delay = 500;
-      let round = 0;
-      do {
-        await wait(delay);
-        delay = 1_200;
-        signal.throwIfAborted();
-        const ack = client.queryCommand(receipt).catch(() => 'pending' as const);
-        if (receipt.planPatch) {
-          const [result, configured] = await Promise.all([ack, client.confirmChargePlan(m.vehicleId, receipt.planPatch, receipt.plan).catch(() => false)]);
-          signal.throwIfAborted();
-          if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
-          if (configured || result === 'confirmed') {
-            m.refreshChargePlan();
-            complete(next, configured ? 'saved' : 'confirmed');
+      // 云端受理即视为成功，界面立刻前进到「操作成功」并关闭。
+      // 不再挂「等待车辆确认」的旋转图标——乐观补丁已经让界面显示目标态了，
+      // 那个转圈圈只会挡视线。车端确认在后台异步跑，只负责捕获失败弹 toast。
+      complete(next, 'confirmed');
+      // 后台确认循环：用独立 AbortController，不受 complete→close 的 abort 影响。
+      // 只有明确失败才弹 toast，成功则什么都不做（complete 已经处理了界面）。
+      void (async () => {
+        const bg = new AbortController();
+        try {
+          if (receipt.preheatTarget || receipt.preparationTarget) {
+            const preparation = receipt.preparationTarget;
+            const key = preparation ? preparationKey(m.cloudKey) : preheatSchedulesKey(m.cloudKey);
+            const readBack = async () => {
+              if (preparation) {
+                const plans = await client.getPreparationSchedules(m.vehicleId, 6_000);
+                bg.signal.throwIfAborted();
+                qc.setQueryData(key, plans);
+                return confirmsPreparation(plans, preparation);
+              }
+              const plans = await client.getPreheatSchedules(m.vehicleId, 6_000);
+              bg.signal.throwIfAborted();
+              qc.setQueryData(key, plans);
+              const target = receipt.preheatTarget!;
+              return plans.some(plan => plan.id === target.id && samePreheatPlan(plan, target));
+            };
+            for (const delay of [1_600, 4_000, 8_000]) {
+              await new Promise<void>(r => setTimeout(r, delay));
+              bg.signal.throwIfAborted();
+              const [result, matched] = await Promise.all([client.queryCommand(receipt).catch(() => 'pending'), readBack().catch(() => false)]);
+              bg.signal.throwIfAborted();
+              if (result === 'failed') { m.setToast('车辆未能保存预约。'); return; }
+              if (matched) return;
+            }
+            void qc.invalidateQueries({ queryKey: key });
+            void m.refresh();
+            m.setToast('云端已受理，暂未读到一致的预约。');
             return;
           }
-          round++;
-          continue;
-        }
-        // 车况回读降频到每 3 轮一次：它只是补 ack 缺失时的旁证，
-        // 每轮都打会把账号打到限流，反而让后面的主界面刷新更慢。
-        const observed = round % 3 === 0
-          ? client.getState(m.vehicleId, 5_000).then(frame => {
-            if (signal.aborted) return false;
-            m.showControlState(frame);
-            const reported = frame.reportedAt ?? 0;
-            // 只要是一帧比发送前更新的上报、且已落到目标态就算成功。
-            // 不再要求 reported >= sentAt-5s（车端休眠期凑不出来），
-            // 也不再要求「发送前后状态必须不同」（锁车、关空调这类幂等操作会恒为 false 而误判）。
-            return reported > (receipt.before.reportedAt ?? 0) && matchesRemoteState(remote, frame);
-          }).catch(() => false)
-          : Promise.resolve(false);
-        const result = await vehicleFeedback(ack, observed);
-        signal.throwIfAborted();
-        if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
-        if (result !== 'pending') {
-          if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
-          complete(next, 'confirmed');
-          return;
-        }
-        round++;
-      } while (Date.now() < deadline);
-      if (receipt.planPatch) m.refreshChargePlan();
-      // 乐观补丁继续挂着，主界面保持目标态；后台再补一次真实车况。
-      void m.refresh();
-      setMessage('云端已受理，车辆暂未确认。');
-      setStep('unconfirmed');
+          let delay = 500;
+          let round = 0;
+          const deadline = Date.now() + 12_000;
+          do {
+            await new Promise<void>(r => setTimeout(r, delay));
+            delay = 1_200;
+            bg.signal.throwIfAborted();
+            const ack = client.queryCommand(receipt).catch(() => 'pending' as const);
+            if (receipt.planPatch) {
+              const [result, configured] = await Promise.all([ack, client.confirmChargePlan(m.vehicleId, receipt.planPatch, receipt.plan).catch(() => false)]);
+              bg.signal.throwIfAborted();
+              if (result === 'failed') { m.setToast('车辆未能执行本次操作。'); return; }
+              if (configured || result === 'confirmed') {
+                m.refreshChargePlan();
+                return;
+              }
+              round++;
+              continue;
+            }
+            const observed = round % 3 === 0
+              ? client.getState(m.vehicleId, 5_000).then(frame => {
+                if (bg.signal.aborted) return false;
+                m.showControlState(frame);
+                const reported = frame.reportedAt ?? 0;
+                return reported > (receipt.before.reportedAt ?? 0) && matchesRemoteState(remote, frame);
+              }).catch(() => false)
+              : Promise.resolve(false);
+            const result = await vehicleFeedback(ack, observed);
+            bg.signal.throwIfAborted();
+            if (result === 'failed') { m.setToast('车辆未能执行本次操作。'); return; }
+            if (result !== 'pending') {
+              if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
+              return;
+            }
+            round++;
+          } while (Date.now() < deadline);
+          if (receipt.planPatch) m.refreshChargePlan();
+          void m.refresh();
+        } catch { /* 后台确认失败不阻塞界面 */ }
+      })();
     } catch (error) {
       if (signal.aborted) return;
       // 车端明确拒绝时把刚挂上的乐观补丁撤掉，避免界面停在错误目标态。
