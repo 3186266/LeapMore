@@ -551,6 +551,14 @@ html[data-theme="dark"] .login { background: linear-gradient(180deg, #141c23 0%,
 .toast { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 40; padding: 10px 15px; border-radius: 12px; font-size: 12px; max-width: 300px; text-align: center; background: rgba(27, 32, 38, 0.92); color: #f4f6f8; box-shadow: var(--shadow-float); animation: fadeIn 0.18s ease both; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
+/* 控车进行中的非模态状态条：pointer-events:none，不拦触摸，页面照常滑动。
+   车端确认已经在后台循环里跑，没必要再用模态 Sheet 把人挡在页面上。 */
+.cmd-banner { position: fixed; left: 50%; bottom: calc(96px + var(--safe-bottom)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 9px; max-width: 80vw; padding: 10px 15px; border-radius: 12px; font-size: 12px; line-height: 1.4; background: rgba(27, 32, 38, 0.94); color: #f4f6f8; box-shadow: var(--shadow-float); pointer-events: none; animation: fadeIn 0.18s ease both; }
+.cmd-banner > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-banner-spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid rgba(244, 246, 248, 0.3); border-top-color: #f4f6f8; animation: cmdBannerSpin 0.8s linear infinite; }
+.cmd-banner-check { display: flex; flex: none; color: #5bd08a; }
+@keyframes cmdBannerSpin { to { transform: rotate(360deg); } }
+
 /* modal */
 .scrim { position: absolute; inset: 0; z-index: 30; background: rgba(10, 20, 28, 0.42); display: flex; align-items: flex-end; animation: fadeIn 0.18s ease both; }
 .sheet { width: 100%; max-height: 86%; overflow-y: auto; background: var(--card); border-radius: 24px 24px 0 0; box-shadow: var(--shadow-dialog); padding: 10px 20px 26px; animation: slideUp 0.26s cubic-bezier(0.2, 0.9, 0.25, 1) both; }

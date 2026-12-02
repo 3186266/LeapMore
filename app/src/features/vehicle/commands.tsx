@@ -369,15 +369,27 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
   const run = useCommandModel(onClose);
   const model = useModelContext();
   const { command: c, step, send, close } = run;
-  return <Context.Provider value={run}>{children}{c && (step ?
-    <Sheet title={c.title} className="cmd-sheet" decorated={false} state={step === 'saved' || step === 'preheatSaved' || step === 'preparationSaved' ? 'confirmed' : step} close={step === 'unconfirmed' || step === 'failed' ? close : undefined}>
-      <div className="cmd-circle" aria-hidden="true"><span className="cmd-track" /><span className="cmd-spin" />
-        <span className="cmd-symbol cmd-source"><Icon name={c.icon} size={26} /></span><span className="cmd-symbol cmd-check"><Icon name="check" size={32} /></span>
+  // 云端受理后车端确认已经在后台异步跑，前台再挂模态 Sheet 只会挡住滑动和页面操作，没有意义。
+  // 进行中（sending / accepted / waiting / confirmed / saved…）只显示一条不接收触摸的状态条；
+  // 只有失败、待核对这类需要用户动手的步骤才弹 Sheet。
+  const busy = !!step && step !== 'failed' && step !== 'unconfirmed';
+  const done = step === 'confirmed' || step === 'saved' || step === 'preheatSaved' || step === 'preparationSaved';
+  return <Context.Provider value={run}>{children}
+    {c && busy ? <div className="cmd-banner" role="status" aria-live="polite">
+      {done ? <span className="cmd-banner-check" aria-hidden="true"><Icon name="check" size={14} /></span>
+        : <span className="cmd-banner-spin" aria-hidden="true" />}
+      <span>{run.message || (step ? status[step] : '')}</span>
+    </div> : null}
+    {c && step && !busy ?
+    <Sheet title={c.title} className="cmd-sheet" decorated={false} state={step} close={close}>
+      <div className="cmd-circle" aria-hidden="true"><span className="cmd-track" />
+        <span className="cmd-symbol cmd-source"><Icon name={c.icon} size={26} /></span>
         <span className="cmd-symbol cmd-alert"><Icon name="alert" size={27} /></span><span className="cmd-symbol cmd-error"><Icon name="x" size={30} /></span>
       </div><h2>{c.title}</h2><p className="cmd-status" role="status">{run.message || status[step]}</p>
-      {step === 'unconfirmed' || step === 'failed' ? <div className="confirm-btns"><button className="btn ghost" onClick={close}>关闭</button>
-        {step === 'unconfirmed' && <button className="btn accent" onClick={() => void run.check()} disabled={run.checking}>{c.kind === 'preheat' || c.kind === 'prepareSchedule' ? '查询预约' : '查询车况'}</button>}</div> : null}
+      <div className="confirm-btns"><button className="btn ghost" onClick={close}>关闭</button>
+        {step === 'unconfirmed' && <button className="btn accent" onClick={() => void run.check()} disabled={run.checking}>{c.kind === 'preheat' || c.kind === 'prepareSchedule' ? '查询预约' : '查询车况'}</button>}</div>
     </Sheet> :
+    c && !step ?
     <Sheet title={'确认' + c.title + '？'} close={close} decorated={false} className="confirm-sheet">
       <div className="grabber" /><div className="confirm-head"><div className="confirm-ic"><Icon name={c.icon} size={22} /></div>
         <div><h2>确认{c.title}？</h2><div className="sub">{model.name} · {model.simulated ? '模拟控车' : '零跑远程控车'}</div></div>
@@ -401,7 +413,7 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
         </button>
       </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : '确认发送'}
         disabled={!model.simulated && (run.loadingAuth || run.confirmDisabled)} />}
-    </Sheet>)}</Context.Provider>;
+    </Sheet> : null}</Context.Provider>;
 }
 export function useCommands() { return useContext(Context)!; }
 export function ControlNotice() {

@@ -148,11 +148,13 @@ private struct Card: View {
         .foregroundStyle(active ? accent : ink)
         .frame(maxWidth: .infinity, minHeight: small ? 34 : 38)
         .background(active ? selected : tile, in: RoundedRectangle(cornerRadius: 11))
-        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+        // 不再用「快照超过 15 分钟」拦住按钮：直控 intent 会在扩展进程里自己拉一帧新车况再下发，
+        // 车停了多久跟按钮能不能点无关。之前这个 !entry.stale 会让放置了一晚的卡片整个变成死按钮。
+        if #available(iOSApplicationExtension 17.0, *), permitted != false,
            let target = quickTarget, let direct = directAction(key) {
             // 不打开 App：intent 在扩展进程里跑 quick.js 直连零跑。
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
-        } else if permitted == true, !entry.stale,
+        } else if permitted != false,
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }
         } else { label.opacity(0.52) }
@@ -170,10 +172,10 @@ private struct Card: View {
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
-        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+        if #available(iOSApplicationExtension 17.0, *), permitted != false,
            let target = quickTarget, let direct = directAction(key) {
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
-        } else if permitted == true, !entry.stale,
+        } else if permitted != false,
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }.buttonStyle(.plain)
         } else { label.opacity(0.5) }

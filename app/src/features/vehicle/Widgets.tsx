@@ -95,12 +95,14 @@ export function PublishWidget() {
     window.addEventListener(widgetOpacityChanged, refresh);
     return () => window.removeEventListener(widgetOpacityChanged, refresh);
   }, []);
-  const summary = buildSummary({ current, range, state, model, commands, controls, seals, note, opacity })
-    ?? (model.vehicle || model.expired ? placeholderSummary(model, opacity) : null);
+  const real = buildSummary({ current, range, state, model, commands, controls, seals, note, opacity });
+  const placeholder = !real && (model.vehicle || model.expired) ? placeholderSummary(model, opacity) : null;
+  // 真实快照要等控制态就绪再发：刚启动那几百毫秒 canLock/canControl 还是 false，
+  // 一旦发出去，桌面按钮会被写成不可点的灰色并停在那张快照上（用户看到的就是「不能控车」）。
+  // 占位快照不受这个限制——它本来就是用来告诉用户「会话失效/未绑车」的。
+  const controlReady = model.simulated || model.mode === 'ha' || model.scenario === 'offline' || model.controlStateReady;
+  const summary = real && !controlReady ? null : real ?? placeholder;
   const serialized = JSON.stringify(summary);
-  // 只要手里有摘要（真实车况或占位）就发布，不再把 controlStateReady 当硬门槛：
-  // 车况查询一旦抖动（限流 1023 / 断网 / 会话续期中），卡片会整个停更变成空白。
-  // 摘要本身已带 state（「车况读取失败」「数据过期」「会话失效」），有内容总比空白好。
   const ready = model.booted && commands.demoControlsReady && (!!summary || model.simulated || model.mode === 'ha' || model.scenario === 'offline');
   useEffect(() => {
     if (!ready) return;
@@ -120,7 +122,12 @@ export function WidgetAction() {
   const refreshOnly = kind === 'refresh';
   useEffect(() => {
     if (handled.current || !model.booted || !model.vehicle || !commands.demoControlsReady) return;
-    if (model.mode === 'cloud' && !model.expired && !model.controlStateReady && model.scenario !== 'offline') return;
+    // 控制态还没就绪时不能静默吞掉这次点击（桌面点了没反应＝「小组件不能控车」），
+    // 主动拉一次车况，等 controlStateReady 变 true 后这个 effect 会再跑一遍完成下发。
+    if (model.mode === 'cloud' && !model.expired && !model.controlStateReady && model.scenario !== 'offline') {
+      void model.refresh(true);
+      return;
+    }
     handled.current = true;
     navigate('/home', { replace: true });
     if (refreshOnly) { void model.refresh(true); return; }
