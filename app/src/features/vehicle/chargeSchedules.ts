@@ -7,7 +7,9 @@ export function useChargingConfig(active = true) {
   const model = useModelContext();
   return useQuery({ queryKey: ['cloud', 'charge-plan', model.cloudKey],
     enabled: active && !!model.client && model.canSee('control'),
-    queryFn: async () => (await model.controlClient()).getChargingConfig(model.vehicleId), retry: false, staleTime: 120_000 });
+    // 这个接口偶发超时/限流；retry: false 会让一次抖动把整页三项永久钉在「—」上。
+    queryFn: async () => (await model.controlClient()).getChargingConfig(model.vehicleId),
+    retry: 2, retryDelay: 900, staleTime: 120_000 });
 }
 
 export function usePreheatSchedules(active = true) {

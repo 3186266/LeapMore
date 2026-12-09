@@ -250,6 +250,47 @@ function record(value: unknown): Record<string, unknown> {
 function rawNum(raw: Record<string, unknown>, id: string): number | null {
   return num(raw[id]);
 }
+// 充电计划段的字段出现即认定「这一段是充电计划」，用于兼容非 '3' 键/数组/嵌套包装。
+const chargePlanMarks = ['percent', 'chargesoc', 'chargeSoc', 'isEnable', 'chargeEnable', 'beginTime', 'starttime', 'endTime', 'endtime'];
+function chargePlanField(plan: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = plan[key];
+    if (value !== undefined && value !== null && value !== '') return value;
+  }
+  return undefined;
+}
+function chargePlanConfigured(plan: Record<string, unknown>) {
+  return ['percent', 'chargesoc', 'chargeSoc', 'isEnable', 'chargeEnable'].some(key => {
+    const value = plan[key];
+    return value !== undefined && value !== null && value !== '';
+  });
+}
+// 官方默认计划: 只在云端明确回「没有计划」(code=100/空 config) 时兜底，
+// 让用户能直接设上限/预约；已有计划(configured=true) 绝不会被默认值覆盖。
+function defaultChargePlan(): Record<string, unknown> {
+  return { isEnable: 0, percent: 80, circulation: 0, cycles: '1,1,1,1,1,1,1',
+    beginTime: '00:00', endTime: '08:00', recharge: 0 };
+}
+function chargePlanSection(response: Record<string, unknown>): Record<string, unknown> {
+  const data = record(response.data);
+  const direct = record(record(data.config)['3']);
+  if (Object.keys(direct).length) return direct;
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [data.config, data];
+  while (queue.length) {
+    const node = queue.shift();
+    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    seen.add(node);
+    if (!Array.isArray(node)) {
+      const row = node as Record<string, unknown>;
+      if (chargePlanMarks.some(key => key in row)) return row;
+      for (const value of Object.values(row)) if (value && typeof value === 'object') queue.push(value);
+    } else {
+      for (const value of node) queue.push(value);
+    }
+  }
+  return {};
+}
 
 function heatingSwitch(raw: Record<string, unknown>, id: string): boolean | null {
   const reading = raw[id];
@@ -375,7 +416,9 @@ function mapState(vehicleId: string, vin: string, payload: Record<string, unknow
     chargingPowerKw: charging === 'charging' && chargePower !== null && chargePower > 0 && chargePower <= 400 ? chargePower : null,
     chargeType: dc === 1 ? 'dc' : dc === 0 && plug === 1 ? 'ac' : undefined,
     remainingChargeMinutes: rawNum(raw, '1200'),
-    healthCharging: rawNum(raw, '48') === null ? null : rawNum(raw, '48') === 1,
+    // 48 是健康充电开关；部分车型用 2 表示开启，只认 ===1 会误判成关闭，
+    // 所以复用 heatingSwitch 的 0/1/2 语义（其余值仍视为未上报）。
+    healthCharging: heatingSwitch(raw, '48'),
     climateOn: rawNum(raw, '1938') === null ? null : rawNum(raw, '1938') === 1,
     climateTempC: climateSetpoint(raw), climateFan: rawNum(raw, '1941'),
     seatHeat: rawNum(raw, '2100'), seatVent: rawNum(raw, '2101'),
@@ -510,19 +553,28 @@ export class LiveVehicleClient implements VehicleClient {
     return null;
   }
 
-  private async getChargePlan(vehicleId: string, timeoutMs = 20_000) {
+  // allowEmpty=true: 车辆尚未配置充电计划时该接口回 code=100/「未找到数据」，
+  // 早先传 false 会把这种「空计划」也当请求失败抛掉，充电页三项就永久停在「—」。
+  private async getChargePlan(vehicleId: string, timeoutMs = 20_000): Promise<{ plan: Record<string, unknown>; configured: boolean }> {
     const vin = await this.resolveVin(vehicleId);
-    const res = await this.carGet('v3/api/vehicleinfo/commonConfig', { vin }, vin, false, timeoutMs, this.vehiclesById.get(vehicleId)?.carType);
-    return record(record(record(res.data).config)['3']);
+    const res = await this.carGet('v3/api/vehicleinfo/commonConfig', { vin }, vin, true, timeoutMs, this.vehiclesById.get(vehicleId)?.carType);
+    const plan = chargePlanSection(res);
+    return { plan, configured: chargePlanConfigured(plan) };
   }
 
   async getChargingConfig(vehicleId: string) {
-    const c = await this.getChargePlan(vehicleId);
+    const { plan: c, configured } = await this.getChargePlan(vehicleId);
     const time = (value: unknown) => typeof value === 'string' && /^\d\d:\d\d/.test(value) ? value.slice(0, 5) : '';
-    const enabled = num(c.isEnable), limit = num(c.percent);
-    return { percent: limit !== null && limit >= 50 && limit <= 100 ? limit : null,
-      beginTime: time(c.beginTime), endTime: time(c.endTime), enabled: enabled === null ? null : enabled === 1,
-      days: chargeRepeatDays(num(c.circulation), c.cycles) };
+    const effective = configured ? c : defaultChargePlan();
+    const enabled = num(chargePlanField(effective, 'isEnable', 'chargeEnable', 'enable'));
+    const limit = num(chargePlanField(effective, 'percent', 'chargesoc', 'chargeSoc', 'limit'));
+    const start = time(chargePlanField(effective, 'beginTime', 'starttime', 'startTime'));
+    const end = time(chargePlanField(effective, 'endTime', 'endtime', 'endTime'));
+    return { configured,
+      percent: limit !== null && limit >= 50 && limit <= 100 ? Math.round(limit) : null,
+      beginTime: start || '00:00', endTime: end || '08:00',
+      enabled: enabled === null ? null : enabled === 1,
+      days: chargeRepeatDays(num(chargePlanField(effective, 'circulation')), chargePlanField(effective, 'cycles')) };
   }
 
   private async readPreheatControls(vehicle: Vehicle, timeoutMs: number) {
@@ -687,7 +739,10 @@ export class LiveVehicleClient implements VehicleClient {
     }
     const base = preparation ? await this.appointmentOrigin(vehicle, remoteTimeout) : CAR_BASE;
     const planPatch = command.kind === 'charge' && 'plan' in command ? command.plan : null;
-    const plan = planPatch ? await this.getChargePlan(vehicleId, remoteTimeout) : {};
+    // 未配置过充电计划的车上，云端只回空段；此时用官方默认值补全，否则 chargePlanState 会因
+    // 「数据不完整」直接拒绝下发，用户就永远设不了上限/预约。
+    const loaded = planPatch ? await this.getChargePlan(vehicleId, remoteTimeout) : null;
+    const plan = loaded ? (loaded.configured ? loaded.plan : defaultChargePlan()) : {};
     const standard = command.kind === 'preheat' || command.kind === 'prepareSchedule' ? null : encodeRemote(command, plan);
     const password = await encryptOperationPin(pin, this.car.accessToken);
     const post = async (path: string, payload: Record<string, string>, sending = false) => {
@@ -755,7 +810,10 @@ export class LiveVehicleClient implements VehicleClient {
   }
 
   async confirmChargePlan(vehicleId: string, patch: ChargePlanPatch, before: Record<string, unknown>) {
-    const current = await this.getChargePlan(vehicleId, remoteTimeout);
+    const loaded = await this.getChargePlan(vehicleId, remoteTimeout);
+    // 与 sendCommand 用同一套 current：未配置时也按官方默认值算，否则下发用默认、确认用空段，
+    // 永远对不上，卡片就会一直停在「待核对」。
+    const current = loaded.configured ? loaded.plan : defaultChargePlan();
     const compare = (state: ReturnType<typeof chargePlanState>) => ({ ...state,
       cycles: chargeRepeatDays(state.circulation, state.cycles)?.join(',') ?? state.cycles });
     const intended = compare(chargePlanState(patch, before));

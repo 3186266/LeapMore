@@ -60,6 +60,11 @@ export function ChargingPage() {
   const [draftSchedule, setSchedule] = useState<{ schedule?: boolean; start?: string; end?: string; days?: number[] }>({});
   const chargingConfig = useChargingConfig();
   const plan = chargingConfig.data;
+  // 三种「读不到」要分开：请求失败（可重试）/ 还在读 / 云端确认这车没有充电计划（用默认值）。
+  // 早先它们全被压成一个「—」，用户没法判断该重试还是该设置。
+  const planFailed = !simulated && chargingConfig.isError;
+  const planLoading = !simulated && chargingConfig.isFetching && !plan;
+  const planUnset = !simulated && !!plan && !plan.configured;
   const storedLimit = simulated ? s.limit : plan?.percent ?? null;
   const shownLimit = limit ?? storedLimit;
   const health = simulated ? s.health : model.canSee('control') ? current.healthCharging : null;
@@ -81,6 +86,10 @@ export function ChargingPage() {
   const title = chargeState === 'unplugged' ? '未连接充电枪' : chargeState === 'plugged' ? '等待充电' : chargeLabels[chargeState];
   return <><AppBar title="充电" back="/home" /><div className="page no-nav charging-settings">
     <ControlNotice />
+    {planFailed && <div className="between"><span className="tiny muted" role="status">充电设置读取失败，当前上限与预约未知。</span>
+      <button type="button" className="btn secondary sm" disabled={chargingConfig.isFetching} onClick={() => void chargingConfig.refetch()}>重新读取</button></div>}
+    {planLoading && <div className="tiny muted" role="status">正在读取充电设置…</div>}
+    {planUnset && <div className="tiny muted" role="status">云端还没有这辆车的充电计划，下面显示的是默认值（上限 80%、不预约），直接设置即可。</div>}
     <div className="card charging-status"><div className="between"><div><b>{title}</b>
       {current.power !== null && chargeState === 'charging' && <div className="tiny muted">{value(current.power, 1)} kW</div>}</div>
       {chargeState === 'unplugged' && <span className="pill">待机</span>}
@@ -102,8 +111,12 @@ export function ChargingPage() {
       <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}
         aria-label="充电上限" aria-valuetext={shownLimit === null ? '未知' : shownLimit + '%'} disabled={blocked || storedLimit === null} onChange={e => setLimit(e.target.valueAsNumber)}
         onPointerUp={confirmLimit} onKeyUp={confirmLimit} /><span className="num">{shownLimit === null ? '—' : shownLimit + '%'}</span></div>
-      <div className="cRow"><span className="cIC"><Icon name="battery" size={18} /></span><span className="cL">健康充电</span>{health === null ? <span className="muted">—</span> :
-        <Switch checked={health} label="健康充电" disabled={blocked} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
+      <div className="cRow"><span className="cIC"><Icon name="battery" size={18} /></span><span className="cL">健康充电</span>{model.canSee('control') ?
+        <Switch checked={health === true} label="健康充电" disabled={blocked}
+          action={() => c.charging({ health: health !== true }, health === true ? '关闭健康充电' : '开启健康充电')} /> :
+        <span className="muted">—</span>}</div>
+      {health === null && model.canSee('control') && !blocked &&
+        <div className="tiny muted">车辆未上报健康充电状态：拨动开关会直接下发一次，回读后自动校正。</div>}
     </Section>
     <Section>
       <div className="cRow"><span className="cIC"><Icon name="clock" size={18} /></span><span className="cL">预约充电</span>{scheduled === null ? <span className="muted">—</span> :
