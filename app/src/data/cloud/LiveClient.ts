@@ -565,7 +565,7 @@ export class LiveVehicleClient implements VehicleClient {
   async getChargingConfig(vehicleId: string) {
     const { plan: c, configured } = await this.getChargePlan(vehicleId);
     const time = (value: unknown) => typeof value === 'string' && /^\d\d:\d\d/.test(value) ? value.slice(0, 5) : '';
-    const effective = configured ? c : defaultChargePlan();
+    const effective = { ...defaultChargePlan(), ...c };
     const enabled = num(chargePlanField(effective, 'isEnable', 'chargeEnable', 'enable'));
     const limit = num(chargePlanField(effective, 'percent', 'chargesoc', 'chargeSoc', 'limit'));
     const start = time(chargePlanField(effective, 'beginTime', 'starttime', 'startTime'));
@@ -742,7 +742,8 @@ export class LiveVehicleClient implements VehicleClient {
     // 未配置过充电计划的车上，云端只回空段；此时用官方默认值补全，否则 chargePlanState 会因
     // 「数据不完整」直接拒绝下发，用户就永远设不了上限/预约。
     const loaded = planPatch ? await this.getChargePlan(vehicleId, remoteTimeout) : null;
-    const plan = loaded ? (loaded.configured ? loaded.plan : defaultChargePlan()) : {};
+    // 已读到的字段一律保留，只补缺失项：这样「只读到上限」的车不会被默认值把上限改成 80。
+    const plan = loaded ? { ...defaultChargePlan(), ...loaded.plan } : {};
     const standard = command.kind === 'preheat' || command.kind === 'prepareSchedule' ? null : encodeRemote(command, plan);
     const password = await encryptOperationPin(pin, this.car.accessToken);
     const post = async (path: string, payload: Record<string, string>, sending = false) => {
@@ -811,9 +812,8 @@ export class LiveVehicleClient implements VehicleClient {
 
   async confirmChargePlan(vehicleId: string, patch: ChargePlanPatch, before: Record<string, unknown>) {
     const loaded = await this.getChargePlan(vehicleId, remoteTimeout);
-    // 与 sendCommand 用同一套 current：未配置时也按官方默认值算，否则下发用默认、确认用空段，
-    // 永远对不上，卡片就会一直停在「待核对」。
-    const current = loaded.configured ? loaded.plan : defaultChargePlan();
+    // 与 sendCommand 用同一套 current（默认值 + 实读覆盖），否则下发与确认对不上。
+    const current = { ...defaultChargePlan(), ...loaded.plan };
     const compare = (state: ReturnType<typeof chargePlanState>) => ({ ...state,
       cycles: chargeRepeatDays(state.circulation, state.cycles)?.join(',') ?? state.cycles });
     const intended = compare(chargePlanState(patch, before));
