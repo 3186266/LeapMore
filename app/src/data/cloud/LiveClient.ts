@@ -31,6 +31,8 @@ export interface AccountLogin {
   refreshToken?: string;
   accountNumber?: string;
   maskedPhone?: string;
+  /** 明文手机号，仅存于设备安全存储，用于换取第三方行程服务的会话；不参与任何 UI 展示。 */
+  phone?: string;
   expiresAt: number;
 }
 
@@ -133,6 +135,7 @@ export async function loginWithSms(phone: string, smsCode: string, deviceId = ra
   const ttl = Number(vo?.tokenExpired || vo?.expiresIn || 21600);
   return {
     token, userId, refreshToken: vo?.refreshToken ? String(vo.refreshToken) : undefined, accountNumber, maskedPhone: maskPhone(phone),
+    phone: phone.replace(/\D/g, ''),
     expiresAt: Date.now() + (Number.isFinite(ttl) && ttl > 0 ? ttl : 21600) * 1000,
   };
 }

@@ -9,6 +9,8 @@ import { demoEnergy, demoLocation, demoRecords, demoTires, demoVehicles, haVehic
 import { dailyEnergy } from '../data/ha/measurements';
 import { periodTitles, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
+import { mergeDreamforgeTrips } from '../data/cloud/dreamforgeTrips';
+import { useDreamforge } from './records/useDreamforge';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
@@ -406,11 +408,15 @@ function useModel(widgetControl: boolean) {
   const scenario = simulated ? debug.scenario : cloudState.isError ? 'offline' as const : stale ? 'stale' as const : 'normal' as const;
   const combinedTrips = useMemo(() => combineTrips(cloudRecords.trips, ha.records.trips), [cloudRecords.trips, ha.records.trips]);
   const combinedCharges = useMemo(() => combineCharges(cloudRecords.charges, ha.records.charges), [cloudRecords.charges, ha.records.charges]);
+  // 第三方行程服务（小零助手）只做增强：失败时保持本地采样的既有行为。
+  const dreamforge = useDreamforge(mode === 'cloud' ? cloud : null, vehicle,
+    mode === 'cloud' && !expired && !!vehicle && grants.mileage, { location: route.pathname === '/location' });
+  const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
   const rawRecords = useMemo(() => {
     if (!grants.mileage || expired || !currentId || !localRecords && simulated) return { trips: [], charges: [] };
     if (simulated) return demoRecords();
-    return { trips: combinedTrips.trips, charges: combinedCharges.charges };
-  }, [grants.mileage, expired, currentId, simulated, localRecords, combinedTrips, combinedCharges]);
+    return { trips: mergedTrips, charges: combinedCharges.charges };
+  }, [grants.mileage, expired, currentId, simulated, localRecords, mergedTrips, combinedCharges]);
   const phoneTripScope = canSee('mileage') && (simulated || readCloudHistory) ?
     JSON.stringify(simulated ? ['demo', currentId] : ['phone', cloudKey]) : '';
   const haTripScope = canSee('mileage') && ha.config?.localScope && ha.vin ? JSON.stringify(['ha', ha.config.localScope, ha.vin]) : '';
@@ -525,7 +531,7 @@ function useModel(widgetControl: boolean) {
         setVehicleEnergySettings(values => ({ ...values, [energyScope]: settings }));
       }
     },
-    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, ha, background, client, cloudKey, cloudRecords, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
+    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, ha, background, client, cloudKey, cloudRecords, dreamforge, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
     chargeFees,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&

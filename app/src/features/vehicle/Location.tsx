@@ -60,13 +60,15 @@ export function LocationPage() {
     }
   }
   const permitted = m.canSee('location');
-  const raw = permitted ? m.current.location : null;
+  const snapshot = permitted ? m.dreamforge.snapshot : null;
+  const precise = permitted ? m.dreamforge.point : null;
+  const raw = precise ?? (permitted ? m.current.location : null);
   const point = raw && raw.coordinate !== 'unknown' ? mapPoint(raw) : null;
   const formatted = raw ? raw.lat.toFixed(m.simulated ? 4 : 6) + ', ' + raw.lon.toFixed(m.simulated ? 4 : 6) : '暂无定位';
   const updated = raw ? m.simulated ? '2 分钟前' : stamp(raw.at) : '';
-  const addressResult = useAmapAddress(point, !m.simulated);
+  const addressResult = useAmapAddress(point, !m.simulated && !snapshot?.address);
   const demoAddress = m.simulated && key && raw;
-  const addressLabel = demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : addressResult.data;
+  const addressLabel = demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : snapshot?.address || addressResult.data;
   return <><AppBar title="车辆位置" back="/home" sub={updated ? '定位 ' + updated : undefined} /><div className="page no-nav location-page">
     {!permitted ? <div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
       <Link className="link" to="/vehicle-access">查看车辆授权</Link></div> :
@@ -80,7 +82,7 @@ export function LocationPage() {
           <div className="location-summary"><div>
             <h2>{demoAddress ? '停车位 · 世纪公园' : addressLabel ? '车辆位置' : raw ? '坐标位置' : '暂无定位'}</h2>
             <p className="tiny muted">{addressLabel || (raw ? formatted + (!key ? ' · 未配置高德 Key，无法解析地址' : '') : '等待车辆位置更新，可检查定位实体映射。')}</p>
-          </div>{updated && <span className="pill">{updated}</span>}</div>
+          </div>{updated && <span className="pill">{snapshot ? '车端直报 · ' + updated : updated}</span>}</div>
           <div className="loc-actions">
             <button className="btn secondary sm" disabled={!point} onClick={() => {
               if (point) void openAmapNavigation(point, '车辆位置').catch(() => m.setToast('暂时无法打开高德地图'));
@@ -88,6 +90,12 @@ export function LocationPage() {
             <button className="btn secondary sm" disabled={!!reason('find')} onClick={find}>鸣笛寻车</button>
           </div>
         </section>
+        {snapshot && (snapshot.lat != null || snapshot.soc != null) && <Hint icon="locate">
+          车端直报定位{snapshot.soc != null ? ' · SOC ' + snapshot.soc.toFixed(0) + '%' : ''}{snapshot.rangeKm != null ? ' · 续航 ' + snapshot.rangeKm.toFixed(0) + ' km' : ''}，比车况信号更精确。
+        </Hint>}
+        {!snapshot && m.mode === 'cloud' && m.dreamforge.status === 'need-phone' && <Hint>
+          补录官方账号手机号后可读取车端更精确的位置。<Link className="link" to="/records-source?setting=dreamforge">去补录</Link>
+        </Hint>}
         {!key && <Hint>没有高德 Key 时只能显示坐标，无法把 GPS 解析成地址。<button className="link" onClick={() => setConfigureKey(true)}>去配置</button></Hint>}
         {addressResult.isError && <Hint kind="warn" icon="alert">地址解析失败，当前显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>检查高德 Key</button></Hint>}
         <FavoriteAddresses key={m.profileScope + ':' + m.vehicleId} blocked={loadingDestination || !!reason('navigation')} navigateTo={navigateTo} />
