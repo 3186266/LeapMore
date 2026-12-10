@@ -56,8 +56,10 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
   ) : [];
   const loading = permitted && (!near || previews.some(query => query.isFetching));
   const unavailable = previews.some(query => query.isError || !connected && !query.data);
+  // 车端直报的行程只在详情报文里拉轨迹点（最多 1 万点），列表这里不预取，避免一次开页几十个请求。
+  const cloudOnly = trips.some(trip => trip.id.startsWith('df-'));
   const label = !permitted ? '定位未授权' : runs.length ? daily ? '当日合并轨迹' : '行程轨迹缩略图' :
-    loading ? '正在读取轨迹' : unavailable ? '轨迹暂不可用' : daily ? '当天无轨迹' : '暂无轨迹';
+    loading ? '正在读取轨迹' : cloudOnly ? '云端行程 · 点开查看轨迹' : unavailable ? '轨迹暂不可用' : daily ? '当天无轨迹' : '暂无轨迹';
 
   return <div className="trip-thumbnail" ref={element} role="img" aria-label={label} data-preview-status={runs.length ? 'ready' : loading ? 'loading' : 'unavailable'}>
     {runs.length ? <RouteThumbnail runs={runs} mapStyle={mapStyle} /> : <span className="trip-thumbnail-empty">
