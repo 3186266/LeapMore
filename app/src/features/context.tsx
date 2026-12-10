@@ -410,7 +410,8 @@ function useModel(widgetControl: boolean) {
   const combinedCharges = useMemo(() => combineCharges(cloudRecords.charges, ha.records.charges), [cloudRecords.charges, ha.records.charges]);
   // 第三方行程服务（小零助手）只做增强：失败时保持本地采样的既有行为。
   const dreamforge = useDreamforge(mode === 'cloud' ? cloud : null, vehicle,
-    mode === 'cloud' && !expired && !!vehicle && grants.mileage, { location: route.pathname === '/location' });
+    mode === 'cloud' && !widgetControl && !expired && !!vehicle && grants.mileage,
+    { location: !widgetControl && route.pathname === '/location' });
   const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
   const rawRecords = useMemo(() => {
     if (!grants.mileage || expired || !currentId || !localRecords && simulated) return { trips: [], charges: [] };
