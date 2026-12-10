@@ -77,6 +77,7 @@ export async function dreamforgeClient(account: AccountLogin, car: CarLogin, dev
     deviceId,
     version: APP_VERSION,
     subversion: APP_SUBVERSION,
+    expiresAtMs: car.expiresAt,
   };
   const created = new DreamforgeClient(credentials);
   client = created;
