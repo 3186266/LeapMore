@@ -10,6 +10,7 @@ import { dailyEnergy } from '../data/ha/measurements';
 import { periodTitles, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { mergeDreamforgeTrips } from '../data/cloud/dreamforgeTrips';
+import { mergeDreamforgeCharges } from '../data/cloud/dreamforgeCharges';
 import { useDreamforge } from './records/useDreamforge';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
@@ -413,11 +414,13 @@ function useModel(widgetControl: boolean) {
     mode === 'cloud' && !widgetControl && !expired && !!vehicle && grants.mileage,
     { location: !widgetControl && route.pathname === '/location' });
   const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
+  const mergedCharges = useMemo(() => mergeDreamforgeCharges(dreamforge.charges, combinedCharges.charges),
+    [dreamforge.charges, combinedCharges.charges]);
   const rawRecords = useMemo(() => {
     if (!grants.mileage || expired || !currentId || !localRecords && simulated) return { trips: [], charges: [] };
     if (simulated) return demoRecords();
-    return { trips: mergedTrips, charges: combinedCharges.charges };
-  }, [grants.mileage, expired, currentId, simulated, localRecords, mergedTrips, combinedCharges]);
+    return { trips: mergedTrips, charges: mergedCharges };
+  }, [grants.mileage, expired, currentId, simulated, localRecords, mergedTrips, mergedCharges]);
   const phoneTripScope = canSee('mileage') && (simulated || readCloudHistory) ?
     JSON.stringify(simulated ? ['demo', currentId] : ['phone', cloudKey]) : '';
   const haTripScope = canSee('mileage') && ha.config?.localScope && ha.vin ? JSON.stringify(['ha', ha.config.localScope, ha.vin]) : '';
@@ -432,7 +435,8 @@ function useModel(widgetControl: boolean) {
   const removedLocal = useDeletedTrips(recordVehicleScope, ownedLegacyScope);
   const restoringDeletions = removedLocal.isLoading;
   const tripsLoading = restoringDeletions || cloudRecords.restoringFrames || ha.restoringTrips;
-  const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
+  const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges ||
+    mode === 'cloud' && dreamforge.status === 'loading' && !dreamforge.charges.length;
   const records = useMemo(() => {
     if (restoringDeletions) return { ...rawRecords, trips: [] };
     if (!removedLocal.data?.length) return rawRecords;

@@ -105,6 +105,52 @@ export interface DreamforgePointsPage {
   retentionCutoffMs: number | null;
 }
 
+export interface DreamforgeCharge {
+  id: string;
+  status: string;
+  startedAt: number;
+  endedAt: number | null;
+  energyKwh: number | null;
+  startSoc: number | null;
+  endSoc: number | null;
+  startRangeKm: number | null;
+  endRangeKm: number | null;
+  startCltcRangeKm: number | null;
+  endCltcRangeKm: number | null;
+  lat: number | null;
+  lon: number | null;
+  pointsCount: number | null;
+  knownChargingDurationMs: number | null;
+  distanceSinceLastChargeKm: number | null;
+  startOdometerKm: number | null;
+  previousTotalMileageKm: number | null;
+  observationCoverage: number | null;
+  energyCoverage: number | null;
+  lastObservedAtMs: number | null;
+  raw: Record<string, unknown>;
+}
+
+export interface DreamforgeChargePoint {
+  at: number;
+  soc: number | null;
+  powerKw: number | null;
+  voltageV: number | null;
+  currentA: number | null;
+  rangeKm: number | null;
+  cltcRangeKm: number | null;
+  minBatteryTempC: number | null;
+  lat: number | null;
+  lon: number | null;
+  breakBefore: boolean;
+}
+
+export interface DreamforgeChargePointsPage {
+  points: DreamforgeChargePoint[];
+  nextCursor: string | null;
+  truncated: boolean;
+  retentionCutoffMs: number | null;
+}
+
 export class DreamforgeFailure extends Error {
   constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
 }
@@ -362,6 +408,82 @@ export class DreamforgeClient {
     return { ids: items.map(item => text(record(item).id)).filter((id): id is string => !!id), nextCursor: text(res.nextCursor) };
   }
 
+  /**
+   * GET /v1/vehicles/{id}/charges —— 充电记录列表。
+   * 逆向依据：q.K，固定 limit（App 内为 200），cursor 需 URL 编码。
+   */
+  async charges(vehicleId: string, options: { limit?: number; cursor?: string } = {}) {
+    const query: Record<string, string> = { limit: String(options.limit ?? 200) };
+    if (options.cursor) query.cursor = options.cursor;
+    const res = await this.send('GET', '/v1/vehicles/' + encodeURIComponent(vehicleId) + '/charges', query, undefined);
+    const items = Array.isArray(res.items) ? res.items.map(raw => this.mapCharge(record(raw))) : [];
+    return { items, nextCursor: text(res.nextCursor) };
+  }
+
+  /** 分页拉全部充电记录，最多 maxPages 页。 */
+  async allCharges(vehicleId: string, options: { maxPages?: number } = {}) {
+    const out: DreamforgeCharge[] = [];
+    let cursor: string | undefined;
+    const pages = options.maxPages ?? 4;
+    for (let page = 0; page < pages; page += 1) {
+      const chunk = await this.charges(vehicleId, { cursor });
+      out.push(...chunk.items);
+      if (!chunk.nextCursor) break;
+      cursor = chunk.nextCursor;
+    }
+    return out;
+  }
+
+  /**
+   * GET /v1/vehicles/{id}/charges/{chargeId} —— 单次充电详情。
+   * 逆向依据：q.J，固定 `?includePoints=false`，曲线点走 /points 单独拉。
+   */
+  async chargeDetail(vehicleId: string, chargeId: string) {
+    const res = await this.send('GET', '/v1/vehicles/' + encodeURIComponent(vehicleId) + '/charges/' + encodeURIComponent(chargeId),
+      { includePoints: 'false' }, undefined);
+    return {
+      record: this.mapCharge(record(res.record ?? res)),
+      detailsState: text(res.detailsState),
+      detailsTruncated: bool(res.detailsTruncated),
+      retentionCutoffMs: ms(res.detailRetentionCutoffMs),
+      raw: res,
+    };
+  }
+
+  /**
+   * GET /v1/vehicles/{id}/charges/{chargeId}/points —— 充电曲线点。
+   * 逆向依据：q.L，路径固定 `/points?limit=1000`，cursor 需 URL 编码后追加 `&cursor=`。
+   */
+  async chargePoints(vehicleId: string, chargeId: string, cursor?: string): Promise<DreamforgeChargePointsPage> {
+    const query: Record<string, string> = { limit: '1000' };
+    if (cursor) query.cursor = cursor;
+    const res = await this.send('GET',
+      '/v1/vehicles/' + encodeURIComponent(vehicleId) + '/charges/' + encodeURIComponent(chargeId) + '/points',
+      query, undefined);
+    const items = Array.isArray(res.items) ? res.items : [];
+    return {
+      points: items.map(raw => this.mapChargePoint(record(raw))),
+      nextCursor: text(res.nextCursor),
+      truncated: bool(res.detailsTruncated) ?? false,
+      retentionCutoffMs: ms(res.detailRetentionCutoffMs),
+    };
+  }
+
+  /** 拉全一次充电的全部曲线点（最多 10 页 ≈ 1 万点）。 */
+  async allChargePoints(vehicleId: string, chargeId: string) {
+    const out: DreamforgeChargePoint[] = [];
+    let cursor: string | undefined;
+    let truncated = false;
+    for (let page = 0; page < 10; page += 1) {
+      const chunk = await this.chargePoints(vehicleId, chargeId, cursor);
+      out.push(...chunk.points);
+      truncated = truncated || chunk.truncated;
+      if (!chunk.nextCursor) break;
+      cursor = chunk.nextCursor;
+    }
+    return { points: out, truncated };
+  }
+
   private mapTrip(raw: Record<string, unknown>): DreamforgeTrip {
     const start = ms(raw.startAtMs) ?? 0;
     const end = ms(raw.endAtMs);
@@ -404,6 +526,49 @@ export class DreamforgeClient {
       gear: text(raw.gear),
       powerKw: num(raw.powerKw),
       rangeKm: num(pick(raw, 'cltcRangeKm', 'combinedRangeKm')),
+      breakBefore: bool(raw.breakBefore) === true,
+    };
+  }
+
+  private mapCharge(raw: Record<string, unknown>): DreamforgeCharge {
+    return {
+      id: text(raw.id) ?? '',
+      status: text(raw.status) ?? 'unknown',
+      startedAt: ms(raw.startAtMs) ?? 0,
+      endedAt: ms(raw.endAtMs),
+      energyKwh: num(raw.energyKwh),
+      startSoc: num(raw.startSoc),
+      endSoc: num(raw.endSoc),
+      startRangeKm: num(raw.startRangeKm),
+      endRangeKm: num(raw.endRangeKm),
+      startCltcRangeKm: num(raw.startCltcRangeKm),
+      endCltcRangeKm: num(raw.endCltcRangeKm),
+      lat: num(raw.lat),
+      lon: num(raw.lon),
+      pointsCount: num(raw.pointsCount),
+      knownChargingDurationMs: ms(raw.knownChargingDurationMs),
+      distanceSinceLastChargeKm: num(raw.distanceSinceLastChargeKm),
+      startOdometerKm: num(raw.startTotalMileageKm),
+      previousTotalMileageKm: num(raw.previousTotalMileageKm),
+      observationCoverage: num(raw.observationCoverage),
+      energyCoverage: num(raw.energyCoverage),
+      lastObservedAtMs: ms(raw.lastObservedAtMs),
+      raw,
+    };
+  }
+
+  private mapChargePoint(raw: Record<string, unknown>): DreamforgeChargePoint {
+    return {
+      at: ms(raw.timeMs) ?? 0,
+      soc: num(raw.soc),
+      powerKw: num(raw.powerKw),
+      voltageV: num(raw.voltageV),
+      currentA: num(raw.currentA),
+      rangeKm: num(raw.rangeKm),
+      cltcRangeKm: num(raw.cltcRangeKm),
+      minBatteryTempC: num(raw.minBatteryTempC),
+      lat: num(raw.lat),
+      lon: num(raw.lon),
       breakBefore: bool(raw.breakBefore) === true,
     };
   }

@@ -15,6 +15,7 @@ import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
 import { trackReadingsOf } from '../../data/cloud/dreamforgeTrips';
+import { withChargePoints } from '../../data/cloud/dreamforgeCharges';
 import { defaultRecordSource, useSetting } from '../../data/preferences';
 import { demoActiveCharge, demoActiveTrip } from '../../data/demo';
 import type { Charge, Point, Trip } from '../../data/ha/measurements';
@@ -348,6 +349,7 @@ export function RecordsPage() {
             </>} secondary={<ExpenseTotals title={periodTitles[period] + (chargeCost.manualCount ? '电费' : '电费估算')} totals={chargeCost} />} />
             {m.ha.rangePartial && <p className="tiny muted record-summary-note">部分充电记录暂不可用。</p>}
             {m.ha.rangeLoading && <p className="tiny muted record-summary-note" role="status">正在读取充电历史…</p>}
+            {m.dreamforge.chargesError && <p className="tiny muted record-summary-note">云端充电记录暂不可用：{m.dreamforge.chargesError}</p>}
             {!charges.length && !!m.records.charges.length && <p className="muted record-period-empty">该时段暂无充电记录。</p>}
             {!m.records.charges.length && (!cloudRecords ? <EmptyRecords kind="充电" /> : <div className="card empty"><div className="confirm-ic"><Icon name="plug" /></div>
               <b>{m.cloudRecords.loading ? '正在读取充电记录…' : m.cloudRecords.error && cloudRecords ? '无法读取充电记录' : '暂无充电记录'}</b>
@@ -639,8 +641,24 @@ export function ChargeDetail({ restoringSession = false }: { restoringSession?: 
       <Hint>未找到这次充电记录。</Hint> : <ChargeDetailContent key={id} charge={restoringSession ? undefined : charge} loading={loadingCharge} />}</div></>;
 }
 
-function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loading?: boolean }) {
+function ChargeDetailContent({ charge: baseCharge, loading = false }: { charge?: Charge; loading?: boolean }) {
   const m = useModelContext();
+  // 云端充电记录列表不带曲线，进入详情后才按需拉一次曲线点（最多 1 万点）。
+  const [detailed, setDetailed] = useState<Charge>();
+  const [curveLoading, setCurveLoading] = useState(false);
+  const cloudChargeId = baseCharge?.id.startsWith('dfc-') ? baseCharge.id : '';
+  useEffect(() => {
+    if (!cloudChargeId || !baseCharge) return;
+    if (baseCharge.powerTimeline?.length || baseCharge.socSamples?.length) return;
+    let cancelled = false;
+    setCurveLoading(true);
+    void m.dreamforge.chargePoints(cloudChargeId)
+      .then(points => { if (!cancelled) setDetailed(withChargePoints(baseCharge, points)); })
+      .catch(() => { /* 曲线失败保留列表数据，详情页其余指标照常显示。 */ })
+      .finally(() => { if (!cancelled) setCurveLoading(false); });
+    return () => { cancelled = true; };
+  }, [cloudChargeId]);
+  const charge = detailed && detailed.id === baseCharge?.id ? detailed : baseCharge;
   const [selectedAt, selectSample] = useState<number | null>(null);
   const temperatures = useRecordTemperatures(charge, charge?.active);
   const temperature = useMemo(() => temperatures.reduce<number | null>((lowest, sample) =>
@@ -686,6 +704,7 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
           <Link className="link" to="/vehicle-manage?setting=energy">修改充电效率</Link>}</div>
         {charge && m.canSee('location') && <><div className="divider" /><ChargePlace detail point={charge.position} /></>}
       </div>
+      {curveLoading && <p className="tiny muted" role="status">正在读取云端充电曲线…</p>}
       {charge && showSamples && <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures} maxGap={900_000}
         selectedAt={selectedAt} onSelect={selectSample} />}
     </div>;
@@ -700,11 +719,11 @@ function DreamforgeSection() {
   if (m.mode !== 'cloud') return null;
   const status = m.dreamforge.status;
   const digits = phone.replace(/\D/g, '');
-  const note = status === 'ready' ? `已连接 · 已读取 ${m.dreamforge.trips.length} 段车端行程，可用于行程与精确位置`
+  const note = status === 'ready' ? `已连接 · 已读取 ${m.dreamforge.trips.length} 段车端行程、${m.dreamforge.charges.length} 次充电记录，可用于行程、充电与精确位置`
     : status === 'need-phone' ? '需要补录一次官方账号手机号来换取只读会话。手机号只保存在本机安全存储，不上传。'
     : status === 'error' ? '连接失败：' + m.dreamforge.error
     : status === 'loading' ? '正在连接…' : '登录零跑账号后可用。';
-  return <Section title="云端行程（小零助手）">
+  return <Section title="云端记录（小零助手）">
     <p className="tiny muted" role="status">{note}</p>
     {status === 'need-phone' && <>
       <label className="prep-field">手机号
@@ -714,7 +733,7 @@ function DreamforgeSection() {
       <button type="button" className="btn accent sm" disabled={busy || !/^1\d{10}$/.test(digits)} onClick={() => {
         setBusy(true); setIssue('');
         void m.dreamforge.savePhone(digits)
-          .then(() => m.setToast('已连接云端行程'))
+          .then(() => m.setToast('已连接云端记录'))
           .catch(error => setIssue(error instanceof Error ? error.message : '连接失败，请稍后重试'))
           .finally(() => setBusy(false));
       }}>{busy ? '正在连接…' : '连接'}</button>
