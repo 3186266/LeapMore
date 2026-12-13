@@ -149,7 +149,7 @@ export function useDreamforge(cloud: LiveVehicles | null, vehicle: Vehicle | und
     : tripsQuery.error && !hasTrips ? reasonOf(tripsQuery.error)
     : chargesError;
   // 已经拿到数据又一次刷新失败时，不再把整页判成不可用——只在页面顶部提示「未刷新」。
-  const stale = !!tripsQuery.data && (tripsQuery.isError || tripsQuery.data.partial === true);
+  const stale = !!tripsQuery.data && (tripsQuery.isError || tripsQuery.data.degraded === true);
   const status: DreamforgeStatus = !active ? 'off'
     : clientQuery.isError ? needPhone ? 'need-phone' : 'error'
     : !client ? 'loading'

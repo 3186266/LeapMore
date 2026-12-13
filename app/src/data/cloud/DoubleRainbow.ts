@@ -369,6 +369,7 @@ export class DreamforgeClient {
     const out: DreamforgeTrip[] = [];
     let cursor: string | undefined;
     let partial = false;
+    let degraded = false;
     const pages = options.maxPages ?? 2;
     for (let page = 0; page < pages; page += 1) {
       let chunk: { items: DreamforgeTrip[]; nextCursor: string | null };
@@ -376,7 +377,7 @@ export class DreamforgeClient {
         chunk = await this.trips(vehicleId, { cursor, startMs: options.startMs, endMs: options.endMs });
       } catch (error) {
         if (!out.length) throw error;
-        partial = true;
+        degraded = true;
         break;
       }
       out.push(...chunk.items);
@@ -384,7 +385,7 @@ export class DreamforgeClient {
       cursor = chunk.nextCursor;
       if (page === pages - 1) partial = true;
     }
-    return { items: out, partial };
+    return { items: out, partial, degraded };
   }
 
   /** GET /v1/vehicles/{id}/trips/{tripId} —— 行程详情（含 gaps / detailsState）。 */
@@ -459,6 +460,7 @@ export class DreamforgeClient {
     const out: DreamforgeCharge[] = [];
     let cursor: string | undefined;
     let partial = false;
+    let degraded = false;
     const pages = options.maxPages ?? 2;
     for (let page = 0; page < pages; page += 1) {
       let chunk: { items: DreamforgeCharge[]; nextCursor: string | null };
@@ -466,7 +468,7 @@ export class DreamforgeClient {
         chunk = await this.charges(vehicleId, { cursor });
       } catch (error) {
         if (!out.length) throw error;
-        partial = true;
+        degraded = true;
         break;
       }
       out.push(...chunk.items);
@@ -474,7 +476,7 @@ export class DreamforgeClient {
       cursor = chunk.nextCursor;
       if (page === pages - 1) partial = true;
     }
-    return { items: out, partial };
+    return { items: out, partial, degraded };
   }
 
   /**
