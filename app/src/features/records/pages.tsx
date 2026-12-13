@@ -310,6 +310,8 @@ export function RecordsPage() {
         <Hint>补录一次官方账号手机号，即可读取车端行程记录与更精确的车辆位置。<Link className="link" to="/records-source?setting=dreamforge">去补录</Link></Hint>}
       {m.mode === 'cloud' && tab === 0 && m.dreamforge.status === 'error' &&
         <Hint kind="warn">云端行程暂不可用：{m.dreamforge.error} <button className="link" onClick={() => void m.dreamforge.refresh()}>重试</button></Hint>}
+      {m.mode === 'cloud' && tab === 0 && m.dreamforge.status === 'ready' && m.dreamforge.stale &&
+        <p className="tiny muted record-summary-note">车端数据这次没刷新成功，以下是上次读取的结果。<button className="link" onClick={() => void m.dreamforge.refresh()}>重新读取</button></p>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
         <Hint kind="warn">{m.background.notice || '手机后台记录未运行，锁屏后可能漏记。'} <button className="link" onClick={() => void m.background.setActive(true)}>开启后台记录</button></Hint>}
       <div className="record-panel" id="record-panel" role="tabpanel" aria-labelledby={'record-tab-' + tab} tabIndex={0}>

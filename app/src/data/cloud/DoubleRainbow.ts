@@ -235,14 +235,26 @@ export class DreamforgeClient {
   }
 
   private async send(method: string, path: string, query: Record<string, string> | undefined,
-    body: unknown, authorized = true, retryOnAuth = true): Promise<Record<string, unknown>> {
+    body: unknown, authorized = true, retryOnAuth = true, timeoutMs = 25_000): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (authorized) headers.Authorization = 'Bearer ' + await this.ensureToken();
     if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8';
     const search = query && Object.keys(query).length ? '?' + new URLSearchParams(query).toString() : '';
-    const res = await requestJson(method, DREAMFORGE_BASE + path + search, {
-      headers, body: body === undefined ? undefined : JSON.stringify(body), timeoutMs: 20_000,
-    });
+    let res: Record<string, unknown>;
+    try {
+      res = await requestJson(method, DREAMFORGE_BASE + path + search, {
+        headers, body: body === undefined ? undefined : JSON.stringify(body), timeoutMs,
+      });
+    } catch (error) {
+      // 该服务由第三方中转，弱网/上游聚合慢时经常读超时；归一成可重试的两类错误，
+      // 避免把英文原文（The request timed out.）直接抛到界面上。
+      const raw = error instanceof Error ? error.message : String(error);
+      const timeout = /time(d)?\s*out|timeout/i.test(raw);
+      throw new DreamforgeFailure(
+        timeout ? '车端服务响应超时（网络较慢，已自动重试）' : '无法连接车端服务，请检查网络后重试',
+        undefined, timeout ? 'timeout' : 'network',
+      );
+    }
     const status = Number(res._status) || 0;
     const error = record(res.error);
     if (status === 401 && authorized && retryOnAuth) {
@@ -284,12 +296,21 @@ export class DreamforgeClient {
 
   /** 按 VIN 找 vehicleId；找不到时刷新一次列表。 */
   async vehicleIdForVin(vin: string): Promise<string> {
-    const direct = this.vehicles.find(v => v.vin.toUpperCase() === vin.toUpperCase());
-    if (direct) return direct.id;
+    const direct = this.vehicleIdCached(vin);
+    if (direct) return direct;
     for (const vehicle of await this.listVehicles()) {
       if (vehicle.vin.toUpperCase() === vin.toUpperCase()) return vehicle.id;
     }
     throw new DreamforgeFailure('小零助手账号下没有这台车，请确认已在小零助手里添加该车辆');
+  }
+
+  /**
+   * 只用本地已缓存的车辆表取 vehicleId（provider-session 已返回 vehicles）。
+   * 同步、零请求：拿不到就返回空串，避免为了一个 id 再发一次网络请求。
+   */
+  vehicleIdCached(vin: string): string {
+    if (!vin) return '';
+    return this.vehicles.find(v => v.vin.toUpperCase() === vin.toUpperCase())?.id ?? '';
   }
 
   /**
@@ -298,7 +319,7 @@ export class DreamforgeClient {
    * sample 里带 latitude / longitude / longtitude / address，是官方 signal 接口之外更精确的定位来源。
    */
   async snapshot(vehicleId: string): Promise<DreamforgeSnapshot> {
-    const res = await this.send('GET', '/v1/vehicles/' + encodeURIComponent(vehicleId) + '/snapshot', undefined, undefined);
+    const res = await this.send('GET', '/v1/vehicles/' + encodeURIComponent(vehicleId) + '/snapshot', undefined, undefined, true, true, 15_000);
     const sample = record(res.sample ?? res);
     const lat = num(pick(sample, 'latitude', 'lat'));
     const lon = num(pick(sample, 'longitude', 'longtitude', 'lon'));
@@ -339,18 +360,31 @@ export class DreamforgeClient {
     return { items, nextCursor: text(res.nextCursor) };
   }
 
-  /** 分页拉全部行程，最多 maxPages 页防止打爆。 */
+  /**
+   * 分页拉全部行程，最多 maxPages 页防止打爆。
+   * 关键策略：首页必须成功；后续页失败时保留已拿到的记录并标记 partial，
+   * 否则一次翻页超时会把整张列表打回「暂不可用」。
+   */
   async allTrips(vehicleId: string, options: { startMs?: number; endMs?: number; maxPages?: number } = {}) {
     const out: DreamforgeTrip[] = [];
     let cursor: string | undefined;
-    const pages = options.maxPages ?? 5;
+    let partial = false;
+    const pages = options.maxPages ?? 2;
     for (let page = 0; page < pages; page += 1) {
-      const chunk = await this.trips(vehicleId, { cursor, startMs: options.startMs, endMs: options.endMs });
+      let chunk: { items: DreamforgeTrip[]; nextCursor: string | null };
+      try {
+        chunk = await this.trips(vehicleId, { cursor, startMs: options.startMs, endMs: options.endMs });
+      } catch (error) {
+        if (!out.length) throw error;
+        partial = true;
+        break;
+      }
       out.push(...chunk.items);
       if (!chunk.nextCursor) break;
       cursor = chunk.nextCursor;
+      if (page === pages - 1) partial = true;
     }
-    return out;
+    return { items: out, partial };
   }
 
   /** GET /v1/vehicles/{id}/trips/{tripId} —— 行程详情（含 gaps / detailsState）。 */
@@ -420,18 +454,27 @@ export class DreamforgeClient {
     return { items, nextCursor: text(res.nextCursor) };
   }
 
-  /** 分页拉全部充电记录，最多 maxPages 页。 */
+  /** 分页拉全部充电记录，最多 maxPages 页；同 allTrips，后续页失败保留已有结果。 */
   async allCharges(vehicleId: string, options: { maxPages?: number } = {}) {
     const out: DreamforgeCharge[] = [];
     let cursor: string | undefined;
-    const pages = options.maxPages ?? 4;
+    let partial = false;
+    const pages = options.maxPages ?? 2;
     for (let page = 0; page < pages; page += 1) {
-      const chunk = await this.charges(vehicleId, { cursor });
+      let chunk: { items: DreamforgeCharge[]; nextCursor: string | null };
+      try {
+        chunk = await this.charges(vehicleId, { cursor });
+      } catch (error) {
+        if (!out.length) throw error;
+        partial = true;
+        break;
+      }
       out.push(...chunk.items);
       if (!chunk.nextCursor) break;
       cursor = chunk.nextCursor;
+      if (page === pages - 1) partial = true;
     }
-    return out;
+    return { items: out, partial };
   }
 
   /**

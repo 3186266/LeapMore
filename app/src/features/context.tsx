@@ -412,7 +412,10 @@ function useModel(widgetControl: boolean) {
   // 第三方行程服务（小零助手）只做增强：失败时保持本地采样的既有行为。
   const dreamforge = useDreamforge(mode === 'cloud' ? cloud : null, vehicle,
     mode === 'cloud' && !widgetControl && !expired && !!vehicle && grants.mileage,
-    { location: !widgetControl && route.pathname === '/location' });
+    {
+      location: !widgetControl && route.pathname === '/location',
+      charges: !widgetControl && route.pathname.startsWith('/records'),
+    });
   const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
   const mergedCharges = useMemo(() => mergeDreamforgeCharges(dreamforge.charges, combinedCharges.charges),
     [dreamforge.charges, combinedCharges.charges]);

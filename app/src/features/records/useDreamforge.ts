@@ -23,6 +23,8 @@ export interface DreamforgeState {
   status: DreamforgeStatus;
   available: boolean;
   error: string;
+  /** 有数据但本次刷新没成功（弱网/超时），UI 用轻提示而不是「暂不可用」。 */
+  stale: boolean;
   trips: Trip[];
   charges: Charge[];
   chargesError: string;
@@ -48,7 +50,7 @@ function reasonOf(error: unknown) {
  * @param options.location 是否正在看位置页（决定是否轮询快照）
  */
 export function useDreamforge(cloud: LiveVehicles | null, vehicle: Vehicle | undefined, enabled: boolean,
-  options: { location?: boolean } = {}): DreamforgeState {
+  options: { location?: boolean; charges?: boolean } = {}): DreamforgeState {
   const qc = useQueryClient();
   const account = cloud?.account;
   const car = cloud?.car;
@@ -62,31 +64,44 @@ export function useDreamforge(cloud: LiveVehicles | null, vehicle: Vehicle | und
   });
   const client = clientQuery.data ?? null;
 
+  /**
+   * 第三方中转在弱网下经常读超时：超时/断网允许再试两次，其余错误只试一次。
+   * 加退避而不是立刻重试，避免和首页其它请求抢带宽。
+   */
+  const retry = (count: number, error: unknown) => {
+    const code = error instanceof DreamforgeFailure ? error.code : '';
+    return code === 'timeout' || code === 'network' ? count < 2 : count < 1;
+  };
+  const retryDelay = (attempt: number) => 900 * (attempt + 1);
+
   const tripsQuery = useQuery({
     queryKey: ['dreamforge', 'trips', account?.userId ?? '', vin],
-    enabled: !!client, staleTime: 120_000, networkMode: 'always', retry: 1,
+    enabled: !!client, staleTime: 300_000, gcTime: 30 * 60_000, networkMode: 'always',
+    retry, retryDelay,
     queryFn: async () => {
-      const vehicleId = await client!.vehicleIdForVin(vin);
-      const items = await client!.allTrips(vehicleId, { maxPages: 4 });
-      return { vehicleId, items };
+      const vehicleId = client!.vehicleIdCached(vin) || await client!.vehicleIdForVin(vin);
+      // 只拉两页（每页 200 条），覆盖本月/本年足够；翻页失败保留首页结果。
+      return { vehicleId, ...(await client!.allTrips(vehicleId, { maxPages: 2 })) };
     },
   });
 
   const chargesQuery = useQuery({
     queryKey: ['dreamforge', 'charges', account?.userId ?? '', vin],
-    enabled: !!client, staleTime: 120_000, networkMode: 'always', retry: 1,
+    // 行程列表落定后再拉充电，避免两条链路同时抢第三方中转带宽（这是超时的主要来源）。
+    enabled: !!client && options.charges === true && (tripsQuery.isSuccess || tripsQuery.isError),
+    staleTime: 300_000, gcTime: 30 * 60_000, networkMode: 'always',
+    retry, retryDelay,
     queryFn: async () => {
-      const vehicleId = await client!.vehicleIdForVin(vin);
-      const items = await client!.allCharges(vehicleId, { maxPages: 4 });
-      return { vehicleId, items };
+      const vehicleId = client!.vehicleIdCached(vin) || await client!.vehicleIdForVin(vin);
+      return { vehicleId, ...(await client!.allCharges(vehicleId, { maxPages: 2 })) };
     },
   });
-  const vehicleId = tripsQuery.data?.vehicleId ?? chargesQuery.data?.vehicleId ?? '';
+  const vehicleId = tripsQuery.data?.vehicleId ?? chargesQuery.data?.vehicleId ?? (client ? client.vehicleIdCached(vin) : '');
 
   const snapshotQuery = useQuery({
     queryKey: ['dreamforge', 'snapshot', account?.userId ?? '', vin],
     enabled: !!client && !!vehicleId && options.location === true,
-    staleTime: 60_000, refetchInterval: 60_000, retry: 1, networkMode: 'always',
+    staleTime: 45_000, refetchInterval: 60_000, retry: 1, networkMode: 'always',
     queryFn: () => client!.snapshot(vehicleId),
   });
 
@@ -127,17 +142,23 @@ export function useDreamforge(cloud: LiveVehicles | null, vehicle: Vehicle | und
   }, [qc, client, vehicleId, vin, account?.userId]);
 
   const needPhone = clientQuery.error instanceof DreamforgeFailure && clientQuery.error.code === 'phone_required';
-  const chargesError = chargesQuery.error ? reasonOf(chargesQuery.error) : '';
-  const error = clientQuery.error ? reasonOf(clientQuery.error) : tripsQuery.error ? reasonOf(tripsQuery.error) : chargesError;
+  const hasTrips = (tripsQuery.data?.items.length ?? 0) > 0;
+  const hasCharges = (chargesQuery.data?.items.length ?? 0) > 0;
+  const chargesError = chargesQuery.error && !hasCharges ? reasonOf(chargesQuery.error) : '';
+  const error = clientQuery.error ? reasonOf(clientQuery.error)
+    : tripsQuery.error && !hasTrips ? reasonOf(tripsQuery.error)
+    : chargesError;
+  // 已经拿到数据又一次刷新失败时，不再把整页判成不可用——只在页面顶部提示「未刷新」。
+  const stale = !!tripsQuery.data && (tripsQuery.isError || tripsQuery.data.partial === true);
   const status: DreamforgeStatus = !active ? 'off'
     : clientQuery.isError ? needPhone ? 'need-phone' : 'error'
     : !client ? 'loading'
-    : tripsQuery.isError ? 'error'
-    : tripsQuery.isPending ? 'loading'
+    : !tripsQuery.data && tripsQuery.isError ? 'error'
+    : !tripsQuery.data ? 'loading'
     : 'ready';
 
   return {
-    status, available: status === 'ready', error,
+    status, available: status === 'ready', error, stale,
     trips, charges, chargesError,
     client,
     snapshot: snapshotQuery.data ?? null,
