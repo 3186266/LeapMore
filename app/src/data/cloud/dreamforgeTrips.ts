@@ -109,8 +109,10 @@ function derived(trip: DreamforgeTrip, points: DreamforgeTripPoint[]) {
     }
     return total || null;
   })();
-  const durationMin = trip.durationMin ?? (points.length
+  const rawDuration = trip.durationMin ?? (points.length
     ? (Math.max(...points.map(p => p.at)) - Math.min(...points.map(p => p.at))) / 60_000 : null);
+  // 车端偶发「起止同一分钟」的分段记录，0 分钟在列表上像坏数据，有里程时按 1 分钟展示。
+  const durationMin = rawDuration !== null && rawDuration < 1 && (distanceKm ?? 0) > 0 ? 1 : rawDuration;
   const maxSpeed = trip.maxSpeedKmh ?? (points.length
     ? points.reduce<number | null>((max, p) => p.speedKmh !== null && (max === null || p.speedKmh > max) ? p.speedKmh : max, null)
     : null);
