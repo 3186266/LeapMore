@@ -35,17 +35,41 @@ jobs:
           want="${{ inputs.xcode }}"
           echo "installed Xcode:"
           ls -1d /Applications/Xcode*.app 2>/dev/null || true
+          current=$(xcodebuild -version | awk '/Xcode/ {print $2; exit}')
+          echo "default toolchain: Xcode $current at $(xcode-select -p)"
+          # 显式指定版本时精确匹配 Xcode_<版本>.app（找不到再试 <版本>.0），不用前缀通配，
+          # 避免 "26.0" 误命中其它版本；只接受 26.x，旧工具链缺 iOS 26 SDK 符号。
           if [ -n "$want" ]; then
-            pick=$(ls -1d /Applications/Xcode_${want}*.app 2>/dev/null | sort -V | tail -1)
+            case "$want" in 26|26.*) ;; *)
+              echo "::error::Xcode input must be a 26.x version, got '$want'"
+              exit 1 ;;
+            esac
+            if [ -e "/Applications/Xcode_${want}.app" ]; then pick="/Applications/Xcode_${want}.app"
+            elif [ -e "/Applications/Xcode_${want}.0.app" ]; then pick="/Applications/Xcode_${want}.0.app"
+            else pick=""; fi
+          elif [[ "$current" == 26.* ]]; then
+            echo "image default is already Xcode 26; keeping it"
+            pick=""
           else
-            pick=$(ls -1d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+            # 自动模式：取已安装的最高的 Xcode_26.x（按版本号排序，.0 别名与本体等价）。
+            for candidate in /Applications/Xcode_26*.app; do
+              if [ -e "$candidate" ]; then pick="${pick:-}$candidate"$'\n'; fi
+            done
+            pick=$(printf '%s' "${pick:-}" | sed 's#/Applications/Xcode_##; s#\.app$##' | sort -V | tail -1)
+            [ -n "$pick" ] && pick="/Applications/Xcode_${pick}.app" || pick=""
           fi
-          if [ -z "${pick:-}" ]; then
+          if [ -n "$want" ] && [ -z "${pick:-}" ]; then
+            echo "::error::requested Xcode $want is not installed on this image"
+            exit 1
+          fi
+          if [ -z "$want" ] && [[ "$current" != 26.* ]] && [ -z "${pick:-}" ]; then
             echo "::error::no Xcode 26 found on this image; iOS 26 SDK symbols will not compile"
             exit 1
           fi
-          echo "selecting $pick"
-          sudo xcode-select -s "$pick"
+          if [ -n "${pick:-}" ]; then
+            echo "selecting $pick"
+            sudo xcode-select -s "$pick"
+          fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Install build dependencies
