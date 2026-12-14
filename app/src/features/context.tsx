@@ -390,6 +390,9 @@ function useModel(widgetControl: boolean) {
     batteryTemperature: simulated ? { celsius: 23, at: undefined, source: 'demo' as const, heating: false } : batteryTemperature,
     charging: simulated ? debug.charging : liveState?.charging ?? 'unknown',
     power: simulated && debug.charging === 'charging' ? 6.3 : liveState?.chargingPowerKw ?? null,
+    // 信号 1200（chargeRemainTime）。部分车型不报，充电页会用功率与容量兜底估算。
+    remainingChargeMinutes: simulated && debug.charging === 'charging' ? 38 : liveState?.remainingChargeMinutes ?? null,
+    chargeType: simulated ? 'ac' as const : liveState?.chargeType ?? null,
     healthCharging: liveState?.healthCharging ?? null,
     climateOn: simulated ? false : liveState?.climateOn ?? null,
     climateTemp: liveState?.climateTempC ?? null,

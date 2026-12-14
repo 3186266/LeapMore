@@ -1,8 +1,9 @@
 import { TimePicker } from '../../ui/Picker';
 import { useState } from 'react';
-import { AppBar, Hint, Section, Seg, stamp, Switch, value } from '../../ui/components';
+import { AppBar, Hint, Section, Seg, clock, stamp, Switch, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
+import { chargeProgress, chargeTiming, shortMinutes } from '../../data/chargeTiming';
 import { ManualTripCard } from '../records/ManualTripCard';
 import { ControlNotice } from './commands';
 import { CabinHeatingRows, chargeLabels, useVehicleControls } from './controls';
@@ -84,6 +85,27 @@ export function ChargingPage() {
   const chargeState = current.charging;
   const temperature = current.batteryTemperature;
   const title = chargeState === 'unplugged' ? '未连接充电枪' : chargeState === 'plugged' ? '等待充电' : chargeLabels[chargeState];
+
+  // 充电时间三件套：剩余 / 所需 / 预计充满。
+  // 1200（车端剩余分钟）优先；车端不报时按「目标 SOC − 当前 SOC 的电量 ÷ 入电功率」估算，
+  // 目标 SOC 取充电上限（未读到上限时按 100%），效率按交流/直流折损。
+  const activeCharge = model.cloudRecords.activeCharge;
+  const charging = chargeState === 'charging';
+  const targetSoc = shownLimit ?? 100;
+  const efficiency = (current.chargeType === 'dc' ? model.energySettings.dcEfficiency
+    : current.chargeType === 'ac' ? model.energySettings.acEfficiency : 92) / 100;
+  const timing = chargeTiming({
+    soc: current.soc,
+    startSoc: activeCharge?.socStart ?? null,
+    targetSoc,
+    powerKw: current.power,
+    capacityKwh: model.energySettings.capacityKwh,
+    elapsedMin: activeCharge ? (Date.now() - activeCharge.startedAt) / 60_000 : null,
+    efficiency,
+    vehicleRemainMin: current.remainingChargeMinutes,
+  });
+  const estimated = timing.source === 'estimate';
+  const timeHint = estimated ? '按当前功率与容量估算' : timing.source === 'vehicle' ? '车端上报' : '';
   return <><AppBar title="充电" back="/home" /><div className="page no-nav charging-settings">
     <ControlNotice />
     {planFailed && <div className="between"><span className="tiny muted" role="status">充电设置读取失败，当前上限与预约未知。</span>
@@ -100,12 +122,24 @@ export function ChargingPage() {
         <div className="center"><b className="num">{value(current.soc)}{current.soc !== null && '%'}</b><span>当前电量</span></div></div>
       <div className="charge-readings">
         <div><span className="metric-label"><Icon name="route" size={14} />纯电续航</span><b className="num">{value(current.electricRange)} <small>km</small></b></div>
-        <div><span className="metric-label"><Icon name="thermometer" size={14} />电池最低温</span>
-          {temperature ? <><b className="num">{value(temperature.celsius, 1)} <small>°C</small></b>
-            {!simulated && <small>{temperature.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temperature.at)}</small>}
-            {temperature.heating && <small>上报时加热中</small>}</> :
-            <b className="missing-reading">暂无读数</b>}</div>
-      </div></div></div>
+        <div><span className="metric-label"><Icon name="clock" size={14} />剩余时间</span>
+          <b className="num">{shortMinutes(timing.remainingMin)}</b>
+          {timeHint && <small>{timeHint}</small>}</div>
+        <div><span className="metric-label"><Icon name="clock" size={14} />所需时间</span>
+          <b className="num">{shortMinutes(timing.totalMin)}</b>
+          {timing.finishAt !== null && <small>预计 {clock(timing.finishAt)} 充满</small>}
+          {charging && timing.totalMin === null && <small>需记录到本次开始电量</small>}</div>
+      </div></div>
+      {charging && timing.source === 'none' && <div className="tiny muted charge-time-note" role="status">
+        车辆未上报剩余时间，当前也没读到充电功率，暂时无法估算。稍等一次车况刷新即可。</div>}
+      {charging && estimated && <div className="tiny muted charge-time-note">
+        时间为估算值：目标 {targetSoc}% 按充电上限计算，功率取当前 {value(current.power, 1)} kW（已按效率折算）。</div>}
+      {charging && <div className="charge-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={Math.round(chargeProgress(current.soc, activeCharge?.socStart ?? null, targetSoc))}
+        aria-label="本次充电进度"><span style={{ width: chargeProgress(current.soc, activeCharge?.socStart ?? null, targetSoc) + '%' }} /></div>}
+      <div className="tiny muted charge-temperature">{temperature ? <>电池最低温 <b className="num">{value(temperature.celsius, 1)}°C</b>
+        {!simulated && <>（{temperature.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temperature.at)}）</>}
+        {temperature.heating && ' · 上报时加热中'}</> : '电池温度暂无读数'}</div></div>
     <ManualTripCard charging />
     <Section title="充电上限">
       <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}

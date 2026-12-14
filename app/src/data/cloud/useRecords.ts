@@ -129,7 +129,9 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
   const session = localCharges.at(-1);
   const activeCharge = recording && liveFrame?.data.charge === 'charging' && session?.active ? {
     id: session.id,
+    startedAt: session.startedAt,
     soc: session.socEnd,
+    socStart: session.socStart,
     kwh: session.kwh ?? (settings.capacityKwh !== null && session.socStart !== null && session.socStart === session.socEnd ? 0 : null),
     powerKw: session.powerTimeline?.at(-1)?.value,
   } : null;
