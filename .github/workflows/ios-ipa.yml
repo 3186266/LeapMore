@@ -6,7 +6,11 @@ on:
       runner:
         description: macOS runner label
         required: false
-        default: macos-26
+        default: macos-15
+      xcode:
+        description: Xcode version prefix (blank = newest Xcode 26 installed)
+        required: false
+        default: ''
   push:
     tags: ['v*']
 
@@ -15,8 +19,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 40
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -25,8 +29,23 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Show toolchain
+      - name: Select Xcode 26 toolchain
         run: |
+          set -euo pipefail
+          want="${{ inputs.xcode }}"
+          echo "installed Xcode:"
+          ls -1d /Applications/Xcode*.app 2>/dev/null || true
+          if [ -n "$want" ]; then
+            pick=$(ls -1d /Applications/Xcode_${want}*.app 2>/dev/null | sort -V | tail -1)
+          else
+            pick=$(ls -1d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "${pick:-}" ]; then
+            echo "::error::no Xcode 26 found on this image; iOS 26 SDK symbols will not compile"
+            exit 1
+          fi
+          echo "selecting $pick"
+          sudo xcode-select -s "$pick"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Install build dependencies
