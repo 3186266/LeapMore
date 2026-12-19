@@ -1,5 +1,5 @@
 // 包装页只调用查看器能力，模型与查看器文件保持原样。版本与 car3d.py 同步。
-const WRAPPER_VERSION = 33;
+const WRAPPER_VERSION = 34;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -179,6 +179,91 @@ function setPaint(hex){
   }
   const n=parseInt(hex.slice(1),16),r=(n>>16&255)/255,g=(n>>8&255)/255,b=(n&255)/255;
   u.color?.value?.set(r,g,b,1);u.blendColor?.value?.set(r*.45,g*.45,b*.45,1);redraw();return true;
+}
+// 动态天气特效：给天空材质打天气着色器补丁（片源来自零跑官方 App 的 HeroWeather 实现），
+// 并驱动 uSpace 流动动画。kind: clear/rain/snow/fog；tier: light/moderate/heavy。
+// 补丁方式与官方 night-background.js 一致：替换天空片源最后一处 gl_FragColor 为天气尾片，
+// 补齐 alpha_mix / alpha_base / useDeslove / intensity / color / uSpace 这些 uniform，
+// 用 onBeforeRender 推进 uSpace 做流动（雨/雪脉冲、雾/霾静态循环）。
+const weatherTail = {
+  static: [
+    'float outAlpha      = mix(alpha_mix, alpha_mix * alpha_base, useDeslove) * alpha * 0.5;',
+    'vec3  outClr        = vec3(1.0) * intensity * color;',
+    'gl_FragColor = vec4(outClr, outAlpha);',
+  ],
+  pulse: [
+    'float pulse = pow(sin((vUV.y * 3.5 - uSpace * 0.45) * 3.14159) * 0.5 + 0.5, 2.5);',
+    'float fadeEnds = smoothstep(0.01, 0.18, vUV.y) * smoothstep(0.99, 0.72, vUV.y);',
+    'float outAlpha = (alpha_mix * 0.45 + pulse * 0.55) * fadeEnds * alpha * 0.90;',
+    'vec3  outClr = color * (0.85 + pulse * 0.95);',
+    'gl_FragColor = vec4(outClr, outAlpha);',
+  ],
+};
+const weatherPresets = {
+  clear: { tail: null, color: [0.95, 0.97, 1.0], intensity: 0, speed: 0 },
+  rain: { tail: 'pulse', color: [0.42, 0.62, 0.92], intensity: 0.8, speed: 1.0 },
+  snow: { tail: 'pulse', color: [0.93, 0.96, 1.0], intensity: 0.75, speed: 0.8 },
+  fog: { tail: 'static', color: [0.72, 0.74, 0.77], intensity: 0.7, speed: 0.22 },
+};
+const tierIntensity = { light: 0.4, moderate: 0.65, heavy: 0.9 };
+let weatherState = null;
+function setWeather(kind, tier) {
+  const node = skyNode();
+  if (!node) return false;
+  const preset = weatherPresets[kind] || weatherPresets.clear;
+  const intensity = (tierIntensity[tier] ?? 0.65) * preset.intensity;
+  const materials = Array.isArray(node.material) ? node.material.filter(Boolean) : [node.material].filter(Boolean);
+  const restore = () => {
+    if (weatherState) {
+      for (const m of weatherState.materials) {
+        const orig = weatherState.originals.get(m);
+        if (orig) { m.fragmentShader = orig; m.needsUpdate = true; m.onBeforeRender = null; }
+      }
+      weatherState = null;
+    }
+    redraw();
+    return true;
+  };
+  if (!preset.tail) return restore();
+  const T = window.THREE || (window.viewer && window.viewer.THREE);
+  const originals = new WeakMap();
+  const patched = [];
+  const tail = weatherTail[preset.tail].join('\n');
+  for (const m of materials) {
+    if (!m || !m.fragmentShader) continue;
+    if (!originals.has(m)) originals.set(m, m.fragmentShader);
+    const idx = m.fragmentShader.lastIndexOf('gl_FragColor');
+    if (idx < 0) continue;
+    m.fragmentShader = m.fragmentShader.slice(0, idx) + tail;
+    const u = m.uniforms || (m.uniforms = {});
+    const ensure = (key, val) => { if (!u[key]) u[key] = { value: val }; else u[key].value = val; };
+    ensure('alpha_mix', 0.55);
+    ensure('alpha_base', 0.45);
+    ensure('useDeslove', preset.tail === 'static' ? 1 : 0);
+    ensure('intensity', intensity);
+    if (!u.color) {
+      u.color = { value: T && T.Vector3 ? new T.Vector3(...preset.color) : [...preset.color] };
+    } else if (u.color.value && typeof u.color.value.set === 'function') {
+      u.color.value.set(...preset.color);
+    } else {
+      u.color.value = T && T.Vector3 ? new T.Vector3(...preset.color) : [...preset.color];
+    }
+    if (!u.uSpace) u.uSpace = { value: 0 };
+    m.onBeforeRender = function (renderer, scene, camera) {
+      const now = performance.now() / 1000;
+      if (!weatherState || !weatherState.last) weatherState.last = now;
+      const dt = Math.min(0.1, Math.max(0, now - weatherState.last));
+      weatherState.last = now;
+      const u = this.uniforms.uSpace;
+      if (u) u.value = (u.value + dt * weatherState.speed) % 1000;
+    };
+    m.needsUpdate = true;
+    patched.push(m);
+  }
+  if (!patched.length) return false;
+  weatherState = { materials: patched, originals, last: 0, speed: preset.speed, kind };
+  redraw();
+  return true;
 }
 // 只改车漆着色器，不修改共享模型文件或玻璃、饰条材质。
 const wrapSides=["left","right","top","front","rear"];
@@ -802,9 +887,14 @@ window.addEventListener("message",ev=>{
     background=d.t==="daynight"?(Number(d.v)===1?"night":"day"):String(d.name);
     if(!["day","night","studio","dusk","aurora","blueprint"].includes(background))background="day";
     void setBackground(background).then(ok=>post({t:"ack",of:"background",ok}));
-  }else if(d.t==="paint"){
+  }  else if(d.t==="paint"){
     if(typeof d.hex!=="string"||(d.hex!==""&&!/^#[0-9a-f]{6}$/i.test(d.hex)))return;
     paint=d.hex;post({t:"ack",of:"paint",ok:setPaint(paint)});
+  }
+  else if(d.t==="weather"){
+    const kind=String(d.kind||"clear"), tier=String(d.tier||"moderate");
+    if(!weatherPresets[kind]||!tierIntensity[tier])return;
+    post({t:"ack",of:"weather",ok:setWeather(kind,tier)});
   }
   else if(d.t==="vehicle"){pose=d;post({t:"ack",of:"vehicle",ok:applyPose()})}
   else if(d.t==="quality"){quality=d.name==="power"?"power":"high";post({t:"ack",of:"quality",ok:applyQuality()})}
@@ -830,7 +920,7 @@ window.addEventListener("message",ev=>{
     stateMethods:["handleDoorLFWindow","handleDoorRFWindow","handleDoorLRWindow","handleDoorRRWindow","handleTrunk"].filter(k=>typeof window.car?.[k]==="function")});
 });
 if(appViewer)post({t:"appearance-request"});
-window.__api={setBackground,setPaint,setWrap,applyView,applyPose,redraw,sceneOf,skyNode,version:WRAPPER_VERSION};
+window.__api={setBackground,setPaint,setWeather,setWrap,applyView,applyPose,redraw,sceneOf,skyNode,version:WRAPPER_VERSION};
 const timeout=setTimeout(()=>{if(!full){if(first)void reveal();post({t:"err",msg:first?"完整模型未就绪，当前显示简化车模":"车模加载超时，请导出诊断检查素材完整性"})}},25000);
 try{
   window.web3dPerformanceOptions={metricsEnabled:false,dynamicDprEnabled:true,transitionPixelRatioCap:1.25};

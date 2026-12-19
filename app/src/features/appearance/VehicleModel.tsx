@@ -12,6 +12,9 @@ import { useModelContext } from '../context';
 import type { MarketSelection } from './MarketPicker';
 
 export type Face = 'front' | 'rear' | 'left' | 'right' | 'top';
+export type WeatherKind = 'clear' | 'rain' | 'snow' | 'fog';
+export type WeatherTier = 'light' | 'moderate' | 'heavy';
+export type Weather = { kind: WeatherKind; tier: WeatherTier };
 type Pattern = 'solid' | 'stripe' | 'gradient' | 'carbon' | 'image';
 export type Decoration = { kind: Pattern; color: string; endColor?: string; image?: string; x: number; y: number; scale: number; rotation: number; opacity: number };
 export const slotCount = 4;
@@ -60,6 +63,7 @@ function useVisualPreferences() {
   const [mode, setMode] = useSetting<'3d' | '2d'>('visualMode', '3d');
   const [background, setBackground] = useSetting('visualBackground', 'auto');
   const [quality, setQuality] = useSetting('visualQuality', 'high');
+  const [weather, setWeather] = useSetting<Weather>('visualWeather', { kind: 'clear', tier: 'moderate' });
   const { vehicleId, setToast } = useModelContext();
   const queryClient = useQueryClient();
   const key = 'vehicle-wrap:' + vehicleId;
@@ -75,7 +79,7 @@ function useVisualPreferences() {
     });
   }
   const [marketByVehicle, setMarketByVehicle] = useSetting<Record<string, MarketSelection>>('visualMarket', {});
-  return { mode, setMode, background, setBackground, quality, setQuality, wrap: savedWrap.data ?? emptyWrap, setWrap, marketByVehicle, setMarketByVehicle };
+  return { mode, setMode, background, setBackground, quality, setQuality, weather, setWeather, wrap: savedWrap.data ?? emptyWrap, setWrap, marketByVehicle, setMarketByVehicle };
 }
 
 const Preferences = createContext<ReturnType<typeof useVisualPreferences> | null>(null);
@@ -85,7 +89,7 @@ export function VehicleVisualProvider({ children }: { children: ReactNode }) {
 
 export function useVehicleVisual(paused = false, visible = true, diagnostic = false) {
   const m = useModelContext();
-  const { mode: preferredMode, setMode, background, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle } = useContext(Preferences)!;
+  const { mode: preferredMode, setMode, background, setBackground, quality, setQuality, weather, setWeather, wrap, setWrap, marketByVehicle, setMarketByVehicle } = useContext(Preferences)!;
   const mode = diagnostic ? '3d' : preferredMode;
   const saved = marketByVehicle[m.vehicleId];
   // Earlier demo selections sometimes stored a C10 illustration for another model.
@@ -124,7 +128,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const marketImage = mode === '2d' ? market?.image : undefined;
   const image = marketImage || officialImage || fallback;
   const scene = background === 'auto' ? m.colorScheme === 'dark' ? 'night' : 'day' : background;
-  return { mode, setMode, background, scene, colorScheme: m.colorScheme, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey,
+  return { mode, setMode, background, scene, colorScheme: m.colorScheme, setBackground, quality, setQuality, weather, setWeather, wrap, setWrap, market, modelName, queryKey,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [m.vehicleId]: next })),
     paint, colors, image, fallback: marketImage ? undefined : fallback, cloud, visible, autoPicture, fetchingPhoto: photo.isFetching,
     paintOverride: m.hasCustomPaint || m.simulated ? m.paint.hex : '',
@@ -244,7 +248,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     return () => window.removeEventListener('online', retry);
   }, []);
   const rememberBrokenImage = (url: string) => setBrokenImages(previous => [...previous, url]);
-  const { viewer, scene: background, colorScheme, paintOverride, quality, wrap, cloud, visible } = visual;
+  const { viewer, scene: background, colorScheme, paintOverride, quality, wrap, cloud, visible, weather } = visual;
   const cloudAsset = cloud.data;
   const trace = cloudAsset?.trace;
   const isolated = !!cloudAsset?.webId;
@@ -280,6 +284,15 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   const sendOrbit = useCallback((message: OrbitMessage) => {
     frame.current?.contentWindow?.postMessage(message, isolated ? '*' : location.origin);
   }, [isolated]);
+  const sendWeather = useCallback(() => {
+    const target = frame.current?.contentWindow;
+    if (!target || !weather) return;
+    target.postMessage({ t: 'weather', kind: weather.kind, tier: weather.tier }, isolated ? '*' : location.origin);
+  }, [weather, isolated]);
+  useEffect(() => {
+    // 车模就绪或天气变化时，把当前天气下发给查看器（查看器给天空打天气着色器补丁）。
+    if (phase === 'full' && viewer) sendWeather();
+  }, [phase, viewer, sendWeather]);
   useEffect(() => { onStatus?.(status); }, [onStatus, status]);
   useEffect(() => {
     if (!viewer) return;
