@@ -32,7 +32,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
   const m = useModelContext();
   const qc = useQueryClient();
   useEffect(() => { if (active) setShow('settings'); }, [active, setShow]);
-  const { mode, setMode, background, setBackground, quality, setQuality, weather, setWeather, wrap, setWrap, market, cloud, paint: shownPaint } = visual;
+  const { mode, setMode, background, setBackground, quality, setQuality, weather, wrap, setWrap, market, cloud, paint: shownPaint } = visual;
   const [color, setColor] = useState({ h: 258, s: .64, v: 1 });
   const [status, setStatus] = useState('');
   const rendering = modelStatus === 'full';
@@ -71,7 +71,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
         {mode === '3d' ? <>
           <button className="c3d-chip" onClick={() => setShow('settings')}><i className="sw" style={{ background: shownPaint.hex }} />车漆 · {shownPaint.name}</button>
           <button className="c3d-chip" onClick={() => setShow('settings')}><Icon name="sun" size={14} />{backgrounds.find(b => b[0] === background)?.[1]}</button>
-          <button className="c3d-chip" onClick={() => setShow('settings')}><Icon name={weather.kind === 'snow' ? 'snow' : weather.kind === 'rain' ? 'bolt' : 'cloud'} size={14} />{weathers.find(w => w[0] === weather.kind)?.[1]} · {weatherTiers.find(t => t[0] === weather.tier)?.[1]}</button>
+          <span className="c3d-chip" title="动态天气特效在「我的 → 外观」中设置"><Icon name={weather.kind === 'snow' ? 'snow' : weather.kind === 'rain' ? 'bolt' : 'cloud'} size={14} />{weathers.find(w => w[0] === weather.kind)?.[1]} · {weatherTiers.find(t => t[0] === weather.tier)?.[1]}</span>
           <button className="c3d-chip" onClick={() => setShow('wrap')}><Icon name="shield" size={14} />{Object.keys(wrap).length ? '自定义车衣' : '原厂车衣'}</button>
         </> : <button className="c3d-chip" onClick={() => setShow('settings')}><Icon name="palette" size={14} />{market?.color || '商城车漆'}</button>}
       </div></>}</div>}
@@ -94,9 +94,6 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
         year={m.vehicle?.year} energy={m.current.powertrain === 'reev' ? '增程' : '纯电'} />}
       {show3DSettings && <>
       <div className="c3d-sec"><div className="c3d-sec-h">背景</div><Seg options={backgrounds} current={background} choose={setBackground} label="背景" /></div>
-      <div className="c3d-sec"><div className="c3d-sec-h">动态天气特效</div>
-        <Seg options={weathers} current={weather.kind} choose={kind => setWeather(previous => ({ ...previous, kind }))} label="天气" />
-        <Seg options={weatherTiers} current={weather.tier} choose={tier => setWeather(previous => ({ ...previous, tier }))} label="强度" /></div>
       <div className="c3d-sec"><div className="c3d-sec-h">车衣</div><div className="seg"><button onClick={() => setWrap(() => ({}))} className={!Object.keys(wrap).length ? 'on' : ''}>原厂车漆</button><button onClick={() => setShow('wrap')}>自定义车衣</button></div></div>
       <div className="c3d-sec"><div className="c3d-sec-h">渲染</div><Seg options={[[ 'high', '高清'], ['power', '省电']]} current={quality} choose={setQuality} label="渲染" /></div>
       {cloud.data && <button className="link" onClick={() => void clearModel()}>清理模型缓存</button>}

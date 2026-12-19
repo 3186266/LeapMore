@@ -22,10 +22,13 @@ import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, asset, st
 import { Icon } from '../../ui/Icon';
 import { Diagnostics } from './Diagnostics';
 import { AccountProfile } from './AccountProfile';
+import type { Weather } from '../appearance/VehicleModel';
 
 const appIcons = [
   ['simple', '白底简洁版', 'leaplink-icon-simple.png'], ['original', '原版', 'leaplink-icon.png'],
 ] as const;
+const weathers = [['clear', '晴光'], ['rain', '雨天'], ['snow', '雪天'], ['fog', '雾霾']] as const;
+const weatherTiers = [['light', '轻度'], ['moderate', '中度'], ['heavy', '重度']] as const;
 
 function AppIconSettings() {
   const qc = useQueryClient();
@@ -63,6 +66,7 @@ export function Experiments() {
 
 export function AppAppearance() {
   const { theme, setTheme, themeAccent, setThemeAccent, colorScheme } = useModelContext();
+  const [weather, setWeather] = useSetting<Weather>('visualWeather', { kind: 'clear', tier: 'moderate' });
   return <><AppBar title="外观" back="/mine" /><div className="page no-nav">
     <Section title="主题" className="app-theme-modes">
       <Seg current={theme} options={Object.entries(themeModes) as [ThemeMode, string][]} choose={setTheme} label="主题" />
@@ -74,6 +78,11 @@ export function AppAppearance() {
             <i style={{ backgroundColor: color[colorScheme] }} /><span><Icon name="check" size={12} /></span><small>{color.name}</small>
           </button>)}
       </div>
+    </Section>
+    <Section title="动态天气特效">
+      <Seg current={weather.kind} options={weathers} choose={kind => setWeather(previous => ({ ...previous, kind }))} label="天气" />
+      <Seg current={weather.tier} options={weatherTiers} choose={tier => setWeather(previous => ({ ...previous, tier }))} label="强度" />
+      <p className="tiny muted">设置后在 3D 车模查看器中生效，车模场景会按所选天气显示动态特效。</p>
     </Section>
     <AppIconSettings />
   </div></>;
