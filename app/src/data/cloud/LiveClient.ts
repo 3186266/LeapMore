@@ -441,6 +441,9 @@ export class LiveVehicleClient implements VehicleClient {
   private readonly t03Routes = new Map<string, { base: string; form: boolean; expires: number }>();
   private readonly t03ProbeAfter = new Map<string, number>();
   private readonly appointmentRoutes = new Map<string, { base: string; expires: number }>();
+  // 充电计划的权威回读（getAppointment cmdId=190）短缓存：30 秒内多次读（展示/下发/确认循环）
+  // 共用一次结果，避免重复打接口又拿到不一致的中间态。
+  private readonly chargeScheduleCache = new Map<string, { plan: Record<string, unknown> | null; expires: number }>();
   constructor(private readonly car: CarLogin, private readonly account: AccountLogin, private readonly deviceId: string, vehicles: Vehicle[] = []) {
     for (const vehicle of vehicles) this.vehiclesById.set(vehicle.id, vehicle);
   }
@@ -556,12 +559,60 @@ export class LiveVehicleClient implements VehicleClient {
     return null;
   }
 
+  // 预约充电（以及整份充电计划）的权威开关来自官方 App 同源的 getAppointment(cmdId=190)：
+  // 它返回 chargeEnable / chargesoc / starttime / endtime 这些「写侧同名」的字段；
+  // commonConfig 的 config.3 用的是 isEnable / percent / beginTime / endTime 一整套。
+  // 部分车型上 config.3.isEnable 并不表示预约开关（或恒为 1），拿它当 chargeEnable 回写
+  // 会把预约充电打开 → 车辆只等预约时段，白天插枪不充电（「调上限后自动开预约」）。
+  // 因此只要 190 能读，就以它覆盖到读侧字段名上；读不到（未授权/不支持）再退回 config.3。
+  private async readChargePlanAppointment(vehicleId: string, timeoutMs: number): Promise<Record<string, unknown> | null> {
+    const cached = this.chargeScheduleCache.get(vehicleId);
+    if (cached && cached.expires > Date.now()) return cached.plan;
+    let plan: Record<string, unknown> | null = null;
+    try {
+      const vehicle = this.vehiclesById.get(vehicleId) ?? (await this.getVehicles()).find(item => item.id === vehicleId);
+      if (vehicle) {
+        let data = await this.readAppointment(vehicle, 190, timeoutMs);
+        if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+        let row = record(data);
+        if (!chargePlanConfigured(row) && row.data !== undefined) {
+          const inner = row.data;
+          if (typeof inner === 'string') { try { row = record(JSON.parse(inner)); } catch { row = {}; } }
+          else if (inner && typeof inner === 'object') row = record(inner);
+        }
+        if (['chargeEnable', 'chargesoc', 'starttime', 'percent', 'isEnable'].some(key => key in row)) {
+          const pick = (...keys: string[]) => {
+            for (const key of keys) { const value = row[key]; if (value !== undefined && value !== null && value !== '') return value; }
+            return undefined;
+          };
+          const pairs: Array<[string, unknown]> = [
+            ['isEnable', pick('chargeEnable', 'isEnable')],
+            ['percent', pick('chargesoc', 'chargeSoc', 'percent')],
+            ['beginTime', pick('starttime', 'beginTime', 'startTime')],
+            ['endTime', pick('endtime', 'endTime', 'endTime')],
+            ['cycles', pick('cycles')],
+            ['circulation', pick('circulation')],
+            ['recharge', pick('recharge')],
+          ];
+          const mapped: Record<string, unknown> = {};
+          for (const [key, value] of pairs) if (value !== undefined) mapped[key] = value;
+          if (Object.keys(mapped).length) plan = mapped;
+        }
+      }
+    } catch { plan = null; }
+    this.chargeScheduleCache.set(vehicleId, { plan, expires: Date.now() + 30_000 });
+    return plan;
+  }
+
   // allowEmpty=true: 车辆尚未配置充电计划时该接口回 code=100/「未找到数据」，
   // 早先传 false 会把这种「空计划」也当请求失败抛掉，充电页三项就永久停在「—」。
   private async getChargePlan(vehicleId: string, timeoutMs = 20_000): Promise<{ plan: Record<string, unknown>; configured: boolean }> {
     const vin = await this.resolveVin(vehicleId);
     const res = await this.carGet('v3/api/vehicleinfo/commonConfig', { vin }, vin, true, timeoutMs, this.vehiclesById.get(vehicleId)?.carType);
-    const plan = chargePlanSection(res);
+    let plan = chargePlanSection(res);
+    // 用 190 的权威预约开关覆盖 config.3 的同名语义（只覆盖它给的字段，其余保留）。
+    const schedule = await this.readChargePlanAppointment(vehicleId, timeoutMs);
+    if (schedule) plan = { ...plan, ...schedule };
     return { plan, configured: chargePlanConfigured(plan) };
   }
 
@@ -798,6 +849,8 @@ export class LiveVehicleClient implements VehicleClient {
       ? post('v3/api/healthyCharging/control', { carvin: vin, state: String(encoded.state), oppwd: password }, true)
       : post('v3/api/appremotectl', payload, true));
     requireApproval(response, false);
+    // 190 受理后立刻丢弃计划缓存：确认循环 / 页面回读必须看到写后的新值。
+    if (planPatch) this.chargeScheduleCache.delete(vehicleId);
     const msgId = typeof response.data === 'string' ? response.data : record(response.data).msgID ?? record(response.data).msgId;
     return { vehicleId, vin, carType, before, sentAt, base, planPatch, plan, preparationTarget: schedule, preheatTarget: preheat?.plan, msgId: typeof msgId === 'string' ? msgId : null };
   }

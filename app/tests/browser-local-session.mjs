@@ -94,11 +94,13 @@ async function open() {
     }
     else if (path.endsWith('/appremotectl/getappointment')) {
       assert.ok([vehicle.vin, secondVehicle.vin].includes(url.searchParams.get('carvin')));
-      assert.ok(['161', '361'].includes(url.searchParams.get('cmdid')));
+      assert.ok(['161', '361', '190'].includes(url.searchParams.get('cmdid')));
       const { signStr, ...query } = Object.fromEntries(url.searchParams);
       const signed = { ...query, token: headers.deviceid === 'fixture-device' ? 'fixture' : access };
       assert.equal(signStr, createHash('md5').update(Object.keys(signed).sort().map(key => signed[key]).join('')).digest('hex').slice(8, 24));
-      data = JSON.stringify({ controls: url.searchParams.get('cmdid') === '361' ? preparationPlans : preheatPlans });
+      const cmdid = url.searchParams.get('cmdid');
+      data = JSON.stringify(cmdid === '190' ? {}
+        : { controls: cmdid === '361' ? preparationPlans : preheatPlans });
     }
     else if (path.endsWith('/signal/info/query')) {
       if (t03) {

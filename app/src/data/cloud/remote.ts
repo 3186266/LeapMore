@@ -56,23 +56,49 @@ export async function encryptOperationPin(pin: string, carToken: string) {
   return btoa(String.fromCharCode(...new Uint8Array(encrypted)));
 }
 
+// 充电计划字段在「读(commonConfig config.3)」与「写(cmd 190 state)」两侧名字不同，
+// 部分车型还会换别名（chargeEnable/chargesoc/starttime/endtime）。回写整份计划时
+// 每一列都按别名表取值，不能只认一种写法，否则缺列会被默认值覆盖。
+const planAlias = {
+  isEnable: ['isEnable', 'chargeEnable', 'enable'],
+  percent: ['percent', 'chargesoc', 'chargeSoc', 'limit'],
+  beginTime: ['beginTime', 'starttime', 'startTime'],
+  endTime: ['endTime', 'endtime', 'endTime'],
+  circulation: ['circulation'],
+  cycles: ['cycles'],
+  recharge: ['recharge'],
+} as const;
+function planField(plan: Record<string, unknown>, keys: readonly string[]) {
+  for (const key of keys) {
+    const value = plan[key];
+    if (value !== null && value !== undefined && value !== '') return value;
+  }
+  return undefined;
+}
+
 export function chargePlanState(patch: ChargePlanPatch, current: Record<string, unknown>) {
-  const configured = (value: unknown) => value !== null && value !== undefined && value !== '';
   const days = patch.days;
   if (days && (days.some(day => !weekdays.includes(day)) || new Set(days).size !== days.length)) {
     throw new RemoteCommandError('请选择有效的重复日期。');
   }
+  const isEnable = planField(current, planAlias.isEnable);
+  const percent = planField(current, planAlias.percent);
+  const beginTime = planField(current, planAlias.beginTime);
+  const endTime = planField(current, planAlias.endTime);
+  const circulation = planField(current, planAlias.circulation);
+  const cycles = planField(current, planAlias.cycles);
+  const recharge = planField(current, planAlias.recharge);
   const state = {
-    chargeEnable: patch.enabled === undefined ? Number(current.isEnable) : Number(patch.enabled),
-    chargesoc: patch.limit ?? Number(current.percent),
-    circulation: days ? Number(days.length > 0) : Number(current.circulation),
-    cycles: days ? weekdays.map(day => days.includes(day) ? '1' : '0').join(',') : String(current.cycles ?? ''),
-    endtime: patch.end ?? String(current.endTime ?? '').slice(0, 5),
-    recharge: Number(current.recharge),
-    starttime: patch.start ?? String(current.beginTime ?? '').slice(0, 5),
+    chargeEnable: patch.enabled === undefined ? Number(isEnable) : Number(patch.enabled),
+    chargesoc: patch.limit ?? Number(percent),
+    circulation: days ? Number(days.length > 0) : Number(circulation),
+    cycles: days ? weekdays.map(day => days.includes(day) ? '1' : '0').join(',') : String(cycles ?? ''),
+    endtime: patch.end ?? String(endTime ?? '').slice(0, 5),
+    recharge: Number(recharge),
+    starttime: patch.start ?? String(beginTime ?? '').slice(0, 5),
   };
   const time = /^([01]\d|2[0-3]):[0-5]\d$/;
-  if (['isEnable', 'percent', 'circulation', 'recharge'].some(key => !configured(current[key]))
+  if ([isEnable, percent, circulation, recharge].some(value => value === undefined)
     || ![state.chargeEnable, state.circulation, state.recharge].every(value => value === 0 || value === 1)
     || !Number.isInteger(state.chargesoc) || state.chargesoc < 50 || state.chargesoc > 100
     || !state.cycles || !time.test(state.starttime) || !time.test(state.endtime)) {
