@@ -9,6 +9,7 @@ import { demoEnergy, demoLocation, demoRecords, demoTires, demoVehicles, haVehic
 import { dailyEnergy } from '../data/ha/measurements';
 import { periodTitles, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
+import { applyTripMerges, mergedTripId, type TripMerge } from '../data/tripMerge';
 import { mergeDreamforgeTrips } from '../data/cloud/dreamforgeTrips';
 import { mergeDreamforgeCharges } from '../data/cloud/dreamforgeCharges';
 import { useDreamforge } from './records/useDreamforge';
@@ -92,6 +93,9 @@ function useModel(widgetControl: boolean) {
   const [favoriteSets, setFavoriteSets] = useSetting<Record<string, Favorite[]>>('favorites.v2', {});
   const [paintSets, setPaintSets] = useSetting<Record<string, { hex: string; name: string }>>('paint', {});
   const [tireRanges, setTireRanges] = useSetting<Record<string, { min: number; max: number }>>('tireRanges', {});
+  const [autoRefresh] = useSetting<boolean>('autoRefresh', true);
+  const [refreshSeconds] = useSetting<number>('refreshSeconds', 30);
+  const [tripMerges, setTripMerges] = useSetting<Record<string, TripMerge[]>>('mergedTrips', {});
   const defaultPaint = { hex: '#C4C4BC', name: '苔原灰' };
   const [debug, setDebug] = useState(normalDemo);
   const [toast, setToast] = useState('');
@@ -262,7 +266,9 @@ function useModel(widgetControl: boolean) {
     }, refetchOnWindowFocus: 'always', networkMode: 'always', retry: false,
     refetchInterval: query => {
       if (query.state.error instanceof CloudSessionExpired) return false;
-      return recordCloud || vehiclePolling.limited() ? vehiclePolling.delay() : 30_000;
+      if (recordCloud || vehiclePolling.limited()) return vehiclePolling.delay();
+      if (!autoRefresh) return false;
+      return Math.max(10, Number.isFinite(refreshSeconds) ? refreshSeconds : 30) * 1000;
     },
   });
   const lastNativeScope = useRef('');
@@ -417,8 +423,10 @@ function useModel(widgetControl: boolean) {
   const dreamforge = useDreamforge(mode === 'cloud' ? cloud : null, vehicle,
     mode === 'cloud' && !widgetControl && !expired && !!vehicle && grants.mileage,
     {
-      location: !widgetControl && route.pathname === '/location',
-      charges: !widgetControl && route.pathname.startsWith('/records'),
+      // 首页与位置页都使用小零快照：它带车端直报的精确坐标与地址，比车况信号和高德反查更准。
+      location: !widgetControl && (route.pathname === '/location' || route.pathname === '/home'),
+      charges: !widgetControl && (route.pathname.startsWith('/records') || route.pathname.startsWith('/charging') ||
+        route.pathname.startsWith('/charges') || route.pathname === '/home'),
     });
   const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
   const mergedCharges = useMemo(() => mergeDreamforgeCharges(dreamforge.charges, combinedCharges.charges),
@@ -444,17 +452,46 @@ function useModel(widgetControl: boolean) {
   const tripsLoading = restoringDeletions || cloudRecords.restoringFrames || ha.restoringTrips;
   const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges ||
     mode === 'cloud' && dreamforge.status === 'loading' && !dreamforge.charges.length;
+  const scopeMerges = useMemo(() => recordVehicleScope ? tripMerges[recordVehicleScope] ?? [] : [], [recordVehicleScope, tripMerges]);
   const records = useMemo(() => {
     if (restoringDeletions) return { ...rawRecords, trips: [] };
-    if (!removedLocal.data?.length) return rawRecords;
-    const removed = new Set(removedLocal.data);
-    return { ...rawRecords, trips: rawRecords.trips.filter(trip => !removed.has(trip.id) && !trip.formerIds?.some(id => removed.has(id)) &&
-      !combinedTrips?.aliases.get(trip.id)?.some(id => removed.has(id))) };
-  }, [removedLocal.data, restoringDeletions, rawRecords, combinedTrips]);
+    let rows = rawRecords.trips;
+    if (removedLocal.data?.length) {
+      const removed = new Set(removedLocal.data);
+      rows = rows.filter(trip => !removed.has(trip.id) && !trip.formerIds?.some(id => removed.has(id)) &&
+        !combinedTrips?.aliases.get(trip.id)?.some(id => removed.has(id)));
+    }
+    return { ...rawRecords, trips: applyTripMerges(rows, scopeMerges) };
+  }, [removedLocal.data, restoringDeletions, rawRecords, combinedTrips, scopeMerges]);
+  /** 合并两段行程（本机聚合，可撤销）。返回新合并行程的 id。 */
+  function mergeTrips(firstId: string, secondId: string) {
+    if (!recordVehicleScope) throw new Error('当前车辆记录暂不可用，无法合并。');
+    if (firstId === secondId) throw new Error('请选择两段不同的行程。');
+    const first = records.trips.find(trip => trip.id === firstId);
+    const second = records.trips.find(trip => trip.id === secondId);
+    if (!first || !second) throw new Error('行程记录已变化，请重新选择。');
+    const ids: [string, string] = first.startedAt <= second.startedAt ? [first.id, second.id] : [second.id, first.id];
+    const id = mergedTripId(ids[0], ids[1]);
+    setTripMerges(all => {
+      const list = all[recordVehicleScope] ?? [];
+      if (list.some(merge => merge.id === id)) return all;
+      return { ...all, [recordVehicleScope]: [...list, { id, ids, at: Date.now() }] };
+    });
+    return id;
+  }
+  function unmergeTrip(id: string) {
+    if (!recordVehicleScope) return;
+    setTripMerges(all => {
+      const list = all[recordVehicleScope] ?? [];
+      const next = list.filter(merge => merge.id !== id);
+      return next.length === list.length ? all : { ...all, [recordVehicleScope]: next };
+    });
+  }
   const canDeleteTrip = (id: string) => !!recordVehicleScope &&
     id !== cloudRecords.activeTrip?.id && !combinedTrips?.aliases.get(id)?.includes(cloudRecords.activeTrip?.id ?? '');
   async function deleteTrip(id: string) {
     if (!canDeleteTrip(id) || !records.trips.some(trip => trip.id === id)) throw new Error('这段行程暂时无法删除。');
+    if (id.startsWith('merge:')) { unmergeTrip(id); return; }
     const ids = [id, ...(records.trips.find(row => row.id === id)?.formerIds ?? []), ...(combinedTrips?.aliases.get(id) ?? [])];
     const queryKey = ['deleted-trips', recordVehicleScope];
     await qc.cancelQueries({ queryKey, exact: true });
@@ -543,7 +580,7 @@ function useModel(widgetControl: boolean) {
         setVehicleEnergySettings(values => ({ ...values, [energyScope]: settings }));
       }
     },
-    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, ha, background, client, cloudKey, cloudRecords, dreamforge, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
+    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, mergeTrips, unmergeTrip, tripMerges: scopeMerges, ha, background, client, cloudKey, cloudRecords, dreamforge, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
     chargeFees,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&

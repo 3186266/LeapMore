@@ -225,6 +225,9 @@ export function RecordsPage() {
   const [pendingDelete, setPendingDelete] = useState<{ scope: string; trip: Trip }>();
   const [deleteIssue, setDeleteIssue] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [mergePick, setMergePick] = useState<string[]>([]);
+  const [mergeIssue, setMergeIssue] = useState('');
   const tab = search.get('tab') === 'charges' ? 1 : 0;
   const kind = tab ? 'charges' : 'trips';
   const tripView = views[kind];
@@ -248,6 +251,40 @@ export function RecordsPage() {
   const recent = period === 'recent';
   const tomorrow = new Date().setHours(24, 0, 0, 0);
   const trips = useMemo(() => m.records.trips.filter(row => row.startedAt >= from && row.startedAt < tomorrow), [m.records.trips, from, tomorrow]);
+  const mergeOrder = useMemo(() => [...trips].sort((a, b) => a.startedAt - b.startedAt), [trips]);
+  const mergePair = useMemo(() => mergePick.length === 2
+    ? mergePick.map(id => trips.find(trip => trip.id === id)).filter((trip): trip is Trip => !!trip).sort((a, b) => a.startedAt - b.startedAt)
+    : [], [mergePick, trips]);
+  function startMerge() {
+    setMenu(false);
+    setMergeIssue('');
+    setMergePick([]);
+    setMerging(true);
+    if (tripView !== 'cards') setViews(previous => ({ ...previous, [kind]: 'cards' }));
+  }
+  function stopMerge() { setMerging(false); setMergePick([]); setMergeIssue(''); }
+  function pickForMerge(trip: Trip) {
+    setMergeIssue('');
+    if (mergePick.includes(trip.id)) { setMergePick(mergePick.filter(id => id !== trip.id)); return; }
+    if (!mergePick.length) { setMergePick([trip.id]); return; }
+    setMergePick([mergePick[0], trip.id]);
+  }
+  function mergeDisabledFor(trip: Trip) {
+    if (!mergePick.length || mergePick.includes(trip.id)) return false;
+    const anchor = mergeOrder.findIndex(row => row.id === mergePick[0]);
+    const here = mergeOrder.findIndex(row => row.id === trip.id);
+    return anchor < 0 || here < 0 || Math.abs(anchor - here) !== 1;
+  }
+  function confirmMerge() {
+    if (mergePair.length !== 2) return;
+    try {
+      m.mergeTrips(mergePair[0].id, mergePair[1].id);
+      m.setToast('已合并两段行程');
+      stopMerge();
+    } catch (error) {
+      setMergeIssue(error instanceof Error ? error.message : '合并失败，请重试。');
+    }
+  }
   const charges = useMemo(() => m.records.charges.filter(row => row.startedAt >= from && row.startedAt < tomorrow), [m.records.charges, from, tomorrow]);
   const currentTrip = activeTrip || undefined;
   const liveTripRecord = currentTrip?.record, liveTripDistance = currentTrip?.distanceKm;
@@ -313,10 +350,24 @@ export function RecordsPage() {
           <Switch checked={hideAddress} label={hideAddress ? '显示详细地址' : '隐藏详细地址'} action={() => setHideAddress(!hideAddress)} /></div>
         <div className="v14-menu-row"><span><b>紧凑模式</b><small>行程卡片只保留里程、能耗与预估续航达成率</small></span>
           <Switch checked={compactTrips} label="紧凑模式" action={() => setCompactTrips(!compactTrips)} /></div>
+        <button type="button" className="v14-menu-row" onClick={startMerge} disabled={!permitted || !!tab || recent || !trips.length}>
+          <span><b>合并行程</b><small>{!permitted || !!tab ? '切换到行程后可合并' : !trips.length ? '此时段暂无可合并的行程' : '选择两段相邻行程合并（仅本机展示，可撤销）'}</small></span><Icon name="chevron" size={15} /></button>
         <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}>
-          <span><b>记录与数据源</b><small>行程合并、记录来源、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
+          <span><b>记录与数据源</b><small>记录来源、云端补录、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
       </div>
     </Sheet>}
+    {mergePair.length === 2 && <Sheet title="合并行程" close={() => { setMergePick([]); setMergeIssue(''); }} showClose>
+      <p className="confirm-desc">将以下两段相邻行程合并为一条记录（仅本机展示，可随时撤销合并）。</p>
+      {mergePair.map((trip, index) => <p key={trip.id} className="merge-pair-row"><b>第 {index + 1} 段</b>{stamp(trip.startedAt)} - {stamp(trip.endedAt)} · {liveReading(trip.distanceKm, 'km')} · {liveReading(trip.durationMin, '分钟', 0)}</p>)}
+      <p className="merge-pair-sum">合并后 <b>{liveReading((mergePair[0].distanceKm != null && mergePair[1].distanceKm != null) ? mergePair[0].distanceKm + mergePair[1].distanceKm : null, 'km')}</b>
+        {(mergePair[0].durationMin != null && mergePair[1].durationMin != null) && <> · {liveReading(mergePair[0].durationMin + mergePair[1].durationMin, '分钟', 0)}</>}</p>
+      {mergeIssue && <Hint kind="err">{mergeIssue}</Hint>}
+      <SheetButtons cancel={() => { setMergePick([]); setMergeIssue(''); }} action={confirmMerge} label="确认合并" />
+    </Sheet>}
+    {merging && <div className="v14-merge-bar" role="status">
+      <span><b>合并行程</b><small>{mergePick.length ? '已选 1 段，再选一段相邻的行程' : '选择两段相邻的行程'}</small></span>
+      <button type="button" className="v14-pill" onClick={stopMerge}>取消</button>
+    </div>}
     <div className="page v14-page records-page" {...(permitted ? swipe : {})}>
     {!permitted ? <MileageNotice /> : <>
       {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
@@ -358,9 +409,11 @@ export function RecordsPage() {
                 totals: <TripDayTotals trips={group} /> }) : undefined}
               render={trip => tripView === 'cards'
                 ? <TripCard key={trip.id} trip={trip} hideAddress={hideAddress} compact={compactTrips}
-                    onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />
+                    onDelete={!merging && m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined}
+                    onUnmerge={!merging && trip.mergedFrom?.length ? () => { m.unmergeTrip(trip.id); m.setToast('已撤销合并'); } : undefined}
+                    pick={merging ? { selected: mergePick.includes(trip.id), disabled: mergeDisabledFor(trip), onSelect: () => pickForMerge(trip) } : undefined} />
                 : <TripListLink key={trip.id} trip={trip} view={tripView} mapStyle={mapStyle}
-                    onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />} />
+                    onDelete={!merging && m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />} />
           </> : <>
             <ManualTripCard charging metrics={showChargeInRecorder ? chargeMetrics : undefined} />
             {activeCharge && !showChargeInRecorder && <RecordingCard title="正在记录充电" metrics={chargeMetrics} />}

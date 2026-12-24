@@ -29,8 +29,8 @@ export function officialCharge(row: Record<string, unknown>, includeLocation = f
   const type = String(row.chargeType ?? '').trim().toUpperCase();
   const energy = numberOf(row.chargeInEnergy);
   const kwh = energy !== null && energy >= 0 ? energy : null;
-  // The charging history response does not specify a coordinate system.
-  const point = includeLocation && position(numberOf(row.chargeStartLatitude), numberOf(row.chargeStartLongitude), start, 'unknown');
+  // 官方充电记录与车况定位使用同一套 GCJ-02 坐标，允许地址反查与地图打点。
+  const point = includeLocation && position(numberOf(row.chargeStartLatitude), numberOf(row.chargeStartLongitude), start, 'gcj02');
   return { id: 'official-' + start + '-' + end, source: 'live', startedAt: start, endedAt: end,
     kwh, gridKwh: null, type: type === 'SLOW' || type === '1' ? 'ac' : type === 'QUICK' || type === '2' ? 'dc' : 'unknown',
     partial: kwh === null, powers: [], socStart: null, socEnd: null, cost: null, ...(point ? { position: point } : {}),

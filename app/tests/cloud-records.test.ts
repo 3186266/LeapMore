@@ -269,7 +269,8 @@ test('Official charging exposes the measured session without sampled detail', ()
 test('Charging coordinates respect location grants and invalid or missing values', () => {
   const row = { chargeGunStartTs: start, chargeGunEndTs: start + 120_000, chargeStartLatitude: '31.2', chargeStartLongitude: '121.5' };
   assert.equal(officialCharge(row, false)?.position, undefined);
-  assert.deepEqual(officialCharge(row, true)?.position, { at: start, lat: 31.2, lon: 121.5, coordinate: 'unknown' });
+  // 官方充电起点坐标与车况定位同为 GCJ-02，允许高德地址反查（2026-12 充电位置修复）。
+  assert.deepEqual(officialCharge(row, true)?.position, { at: start, lat: 31.2, lon: 121.5, coordinate: 'gcj02' });
   for (const [lat, lon] of [[0, 0], [null, 121], [100, 0], ['bad', 32], [12, 181]]) {
     assert.equal(officialCharge({ ...row, chargeStartLatitude: lat, chargeStartLongitude: lon }, true)?.position, undefined);
   }

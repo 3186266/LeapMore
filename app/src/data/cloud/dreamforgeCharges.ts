@@ -1,8 +1,8 @@
 /**
  * 小零助手充电记录 / 充电曲线 → LeapMore 领域模型适配。
  *
- * 充电接口没有 `coordinateSystem` 字段，位置按 `unknown` 处理：坐标照常显示，
- * 但不做 GCJ-02 地址反查，避免把坐标系搞错导致地址偏移。
+ * 小零助手直接用高德 SDK 展示充电地点与行程轨迹，因此它的经纬度按 GCJ-02 处理，
+ * 这样充电记录也能和车辆位置、行程一样反查地址并在地图上打点。
  */
 import type { Charge, MetricSample, Point } from '../ha/measurements';
 import type { DreamforgeCharge, DreamforgeChargePoint } from './DoubleRainbow';
@@ -44,8 +44,8 @@ function sampleOf(points: DreamforgeChargePoint[], read: (point: DreamforgeCharg
 }
 
 function positionOf(record: DreamforgeCharge): Point | undefined {
-  // 充电地点没有坐标系声明，标记 unknown：保留坐标但不做地址反查。
-  return pointOf(record.lat, record.lon, record.startedAt, 'unknown') ?? undefined;
+  // 小零助手坐标与高德一致（GCJ-02）：保留坐标并允许地址反查与地图打点。
+  return pointOf(record.lat, record.lon, record.startedAt, 'gcj02') ?? undefined;
 }
 
 function activeOf(record: DreamforgeCharge) {
@@ -138,5 +138,13 @@ export function mergeDreamforgeCharges(primary: Charge[], local: Charge[]): Char
       return overlap > span * 0.5 || Math.abs(start - from) <= 10 * 60_000;
     });
   });
-  return [...primary, ...kept].sort((a, b) => b.startedAt - a.startedAt);
+  // 新记录可能没带位置，但同一时间窗的官方/本地记录带了位置：补进去，避免充电地点显示「待同步」。
+  const dropped = local.filter(charge => !kept.includes(charge) && charge.position);
+  const filled = primary.map(charge => {
+    if (charge.position || !dropped.length) return charge;
+    const end = charge.endedAt ?? charge.startedAt + 60 * 60_000;
+    const source = dropped.find(row => row.startedAt >= charge.startedAt - 15 * 60_000 && row.startedAt <= end + 15 * 60_000);
+    return source?.position ? { ...charge, position: source.position } : charge;
+  });
+  return [...filled, ...kept].sort((a, b) => b.startedAt - a.startedAt);
 }

@@ -1,5 +1,6 @@
 import { readSetting, saveSetting } from '../../data/localDatabase';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useSetting } from '../../data/preferences';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useModelContext } from '../context';
 import { useCommands } from './commands';
@@ -243,6 +244,34 @@ export function ControlsProvider({ children }: { children: ReactNode }) {
 export function QuickButton({ icon, label, title, status, active, onClick, disabled }: {
   icon: IconName; label: string; title: string; status: string; active: boolean; onClick: () => void; disabled?: boolean;
 }) {
-  return <div className="act" data-open={active || undefined}><button className="circ" aria-label={title} aria-description={status}
-    title={status} disabled={disabled} onClick={onClick}><Icon name={icon} size={25} /></button><span className="act-label">{label}</span></div>;
+  // 「长按确认」开启时，首页快捷按钮需按住约 0.6 秒才触发，避免误触控车。
+  const [holdConfirm] = useSetting<boolean>('longPressConfirm', false);
+  const timer = useRef<number | null>(null);
+  const fired = useRef(false);
+  function clearHold() {
+    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
+  }
+  useEffect(() => clearHold, []);
+  const hold = holdConfirm && !disabled;
+  return <div className="act" data-open={active || undefined} data-hold={hold || undefined}>
+    <button className="circ" aria-label={title} aria-description={status}
+      title={hold ? status + ' · 按住约 0.6 秒执行' : status} disabled={disabled}
+      onPointerDown={event => {
+        if (!hold || !event.isPrimary || event.button !== 0) return;
+        clearHold();
+        fired.current = false;
+        timer.current = window.setTimeout(() => { timer.current = null; fired.current = true; onClick(); }, 620);
+      }}
+      onPointerUp={() => { if (hold) clearHold(); }}
+      onPointerCancel={clearHold} onPointerLeave={clearHold}
+      onClick={event => {
+        if (!hold) { onClick(); return; }
+        event.preventDefault();
+        if (fired.current) { fired.current = false; }
+      }}>
+      <Icon name={icon} size={25} />
+    </button>
+    <span className="act-label">{label}</span>
+    {hold && <span className="sr-only">长按确认已开启，按住约 0.6 秒执行</span>}
+  </div>;
 }

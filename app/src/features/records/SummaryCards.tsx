@@ -60,9 +60,14 @@ function AchievementRing({ percent }: { percent: number | null }) {
 }
 
 /** 行程卡片：状态胶囊、出发地/目的地时间轴、里程/能耗/最高车速/续航达成率与三项小指标。 */
-export function TripCard({ trip, hideAddress = false, compact = false, onDelete }: { trip: Trip; hideAddress?: boolean; compact?: boolean; onDelete?: () => void }) {
+export function TripCard({ trip, hideAddress = false, compact = false, onDelete, pick, onUnmerge }: {
+  trip: Trip; hideAddress?: boolean; compact?: boolean; onDelete?: () => void;
+  /** 合并行程模式：卡片变更为可选择的按钮，不再跳转详情。 */
+  pick?: { selected: boolean; disabled: boolean; onSelect: () => void };
+  onUnmerge?: () => void;
+}) {
   const m = useModelContext();
-  const [ref, seen] = useSeen<HTMLAnchorElement>();
+  const [ref, seen] = useSeen<HTMLElement>();
   const hold = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const held = useRef(false);
   function cancelHold() {
@@ -111,37 +116,17 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete 
   const destText = activeTrip && !lastPoint ? (hideAddress ? '地址已隐藏' : '行程进行中')
     : legText('目的地', lastPoint, dest.data, dest.loading);
   const dateLabel = (start.getMonth() + 1) + '月' + start.getDate() + '日';
-  return <Link ref={ref} className={'v14-tripcard' + (compact ? ' v14-tripcard-compact' : '')}
-    to={'/trips/' + encodeURIComponent(trip.id)} draggable={false} data-deletable={onDelete ? true : undefined}
-    aria-keyshortcuts={onDelete ? 'Delete' : undefined} aria-description={onDelete ? '长按可删除行程' : undefined}
-    onPointerDown={event => {
-      if (!onDelete || !event.isPrimary || event.button !== 0) return;
-      cancelHold();
-      held.current = false;
-      hold.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(() => {
-        cancelHold();
-        held.current = true;
-        onDelete();
-      }, 550) };
-    }}
-    onPointerMove={event => {
-      const pending = hold.current;
-      if (pending?.id === event.pointerId && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 10) cancelHold();
-    }}
-    onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
-    onContextMenu={event => {
-      if (!onDelete) return;
-      event.preventDefault();
-      cancelHold();
-      held.current = true;
-      onDelete();
-    }}
-    onKeyDown={event => { if (event.key === 'Delete' && onDelete) { event.preventDefault(); onDelete(); } }}
-    onClick={event => { if (held.current && event.detail !== 0) event.preventDefault(); held.current = false; }}>
+  const mergedCount = trip.mergedFrom?.length ?? 0;
+  const unmerge = onUnmerge && mergedCount ? <div className="v14-tc-mergefoot">
+    <span><Icon name="layers" size={12} />已合并 {mergedCount} 段行程 · 仅本机展示</span>
+    <button type="button" className="v14-linkbtn" onClick={event => { event.preventDefault(); event.stopPropagation(); onUnmerge(); }}>撤销合并</button>
+  </div> : null;
+  const cardBody = <>
     <div className="v14-tc-head">
       <div className="v14-tc-title"><b>行程记录</b>
         <small>{dateLabel} {clock(trip.startedAt)} - {trip.endedAt == null ? '进行中' : clock(trip.endedAt)}</small></div>
       <div className="v14-tc-pills">
+        {mergedCount > 0 && <span className="v14-chip warn"><Icon name="layers" size={12} />已合并</span>}
         <span className={'v14-chip blue' + (!activeTrip && !trip.complete ? ' warn' : '')}><Icon name={trip.complete || activeTrip ? 'check' : 'alert'} size={12} />{activeTrip ? '进行中' : trip.complete ? '已完成' : '片段'}</span>
         <span className="v14-chip blue"><Icon name="clock" size={12} />{value(trip.durationMin)}分钟</span>
       </div>
@@ -170,6 +155,44 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete 
       <div><small><Icon name="route" size={12} />耗续航</small><b className="num">{rangeUsed === null ? '—' : value(rangeUsed, 0) + ' km'}</b></div>
       <div><small><Icon name="bolt" size={12} />耗电</small><b className="num">{trip.energyKwh === null ? '—' : value(trip.energyKwh, 2) + ' 度'}</b></div>
     </div>
+    {unmerge}
+  </>;
+  if (pick) return <button type="button" ref={ref as unknown as React.Ref<HTMLButtonElement>}
+    className={'v14-tripcard v14-tripcard-pick' + (compact ? ' v14-tripcard-compact' : '') + (pick.selected ? ' selected' : '') + (pick.disabled ? ' disabled' : '')}
+    disabled={pick.disabled} aria-pressed={pick.selected}
+    aria-label={'选择行程 ' + dateLabel + ' ' + clock(trip.startedAt) + ' ' + value(trip.distanceKm, 1) + ' km'}
+    onClick={pick.onSelect}>
+    <span className="v14-pick-mark" aria-hidden="true">{pick.selected ? <Icon name="check" size={14} /> : null}</span>
+    {cardBody}
+  </button>;
+  return <Link ref={ref as unknown as React.Ref<HTMLAnchorElement>} className={'v14-tripcard' + (compact ? ' v14-tripcard-compact' : '')}
+    to={'/trips/' + encodeURIComponent(trip.id)} draggable={false} data-deletable={onDelete ? true : undefined}
+    aria-keyshortcuts={onDelete ? 'Delete' : undefined} aria-description={onDelete ? '长按可删除行程' : undefined}
+    onPointerDown={event => {
+      if (!onDelete || !event.isPrimary || event.button !== 0) return;
+      cancelHold();
+      held.current = false;
+      hold.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(() => {
+        cancelHold();
+        held.current = true;
+        onDelete();
+      }, 550) };
+    }}
+    onPointerMove={event => {
+      const pending = hold.current;
+      if (pending?.id === event.pointerId && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 10) cancelHold();
+    }}
+    onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
+    onContextMenu={event => {
+      if (!onDelete) return;
+      event.preventDefault();
+      cancelHold();
+      held.current = true;
+      onDelete();
+    }}
+    onKeyDown={event => { if (event.key === 'Delete' && onDelete) { event.preventDefault(); onDelete(); } }}
+    onClick={event => { if (held.current && event.detail !== 0) event.preventDefault(); held.current = false; }}>
+    {cardBody}
   </Link>;
 }
 
@@ -186,7 +209,11 @@ export function ChargeRecordCard({ charge }: { charge?: Charge }) {
   </section>;
   const minutes = charge.endedAt != null ? (charge.endedAt - charge.startedAt) / 60_000 : null;
   const active = charge.active || charge.endedAt == null;
-  const place = point ? (!seen ? '充电地点待解析' : location.loading ? '正在解析地点' : location.data || '已获取坐标，暂未解析出详细地址')
+  const coordinateText = point ? point.lat.toFixed(4) + ', ' + point.lon.toFixed(4) : '';
+  const place = point
+    ? (!seen ? '充电地点待解析'
+      : location.hasKey && location.loading ? '正在解析地点'
+      : location.data || (location.hasKey ? '已获取坐标，暂未解析出详细地址' : coordinateText))
     : '充电位置待同步';
   return <section className="v14-card v14-charge-record" ref={ref} aria-label="充电记录">
     <div className="v14-tc-head">

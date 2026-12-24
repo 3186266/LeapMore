@@ -157,9 +157,16 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     return () => { document.removeEventListener('pointerdown', hide); document.removeEventListener('keydown', escape); };
   }, [active, preset]);
   const controlBlocked = !!c.reason('climate');
-  const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
-  const { data: locationAddress, hasKey } = useAmapAddress(point, active && model.canSee('location') && !model.simulated);
-  const mapTitle = locationAddress ? locationAddress.length > 8 ? '…' + locationAddress.slice(-8) : locationAddress : '车辆位置';
+  // 车辆位置优先用小零快照：车端直报的经纬度与地址比车况信号 + 高德反查更准确。
+  const snapshot = model.canSee('location') ? model.dreamforge.snapshot : null;
+  const precisePoint = model.canSee('location') ? model.dreamforge.point : null;
+  const locationRaw = precisePoint ?? (v.location && v.location.coordinate !== 'unknown' ? v.location : null);
+  const point = locationRaw ? mapPoint(locationRaw) : null;
+  const snapshotAddress = snapshot?.address?.trim() || '';
+  const { data: locationAddress, hasKey } = useAmapAddress(point, active && model.canSee('location') && !model.simulated && !snapshotAddress);
+  const addressText = snapshotAddress || locationAddress || '';
+  const mapTitle = addressText ? addressText.length > 16 ? addressText.slice(0, 15) + '…' : addressText
+    : point ? point.lat.toFixed(4) + ', ' + point.lon.toFixed(4) : '车辆位置';
   const reev = v.powertrain === 'reev';
   const sinceCharge = tripDistanceSinceCharge(model.records.trips, model.records.charges);
   const updatedAt = model.simulated ? undefined : clock(v.reportedAt ?? v.at);
@@ -227,8 +234,8 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           <span className="v14-map-top"><span className="v14-map-pill"><Icon name="locate" size={12} />车辆位置</span><Icon name="chevron" size={14} /></span>
           {(point || model.simulated) && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="car" size={16} /></span>}
           <span className="v14-map-bottom">
-            <b>{hasKey && locationAddress ? locationAddress : mapTitle}</b>
-            <small>{hasKey ? '高德地图' : v.location?.at ? (model.simulated ? '2 分钟前' : stamp(v.location.at)) : '暂无定位'}</small>
+            <b>{mapTitle}</b>
+            <small>{snapshotAddress ? '小零助手 · 车端定位' : locationAddress ? '高德地图' : hasKey ? '高德地图' : locationRaw?.at ? (model.simulated ? '2 分钟前' : stamp(locationRaw.at)) : '暂无定位'}</small>
           </span>
         </Link>
         <div className="map-pills"><button className="map-pill" onClick={() => showPicture(true)}><Icon name="camera" size={13} />驻车照片</button></div>

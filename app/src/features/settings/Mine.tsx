@@ -42,13 +42,19 @@ export function Mine() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { key } = useAmapKey();
-  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'amap' | 'demo' | 'greeting' | 'carimage' | 'tariff' | 'cache' | null>(null);
+  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'amap' | 'demo' | 'greeting' | 'carimage' | 'tariff' | 'cache' | 'refresh' | null>(null);
   const [note, setNote] = useState('');
   const close = () => { setSheet(null); setNote(''); };
   const [greeting, setGreeting] = useSetting<string>('homeGreeting', '尊贵的零跑车主');
   const [carImage, setCarImage] = useSetting<string>('homeCarImage', '');
   const [bgText] = useSetting<string>('widgetBgText', 'LEAP');
   const [sinceMap, setSinceMap] = useSetting<Record<string, number>>('vehicleSince', {});
+  const [autoRefresh, setAutoRefresh] = useSetting<boolean>('autoRefresh', true);
+  const [refreshSeconds, setRefreshSeconds] = useSetting<number>('refreshSeconds', 30);
+  const [longPress, setLongPress] = useSetting<boolean>('longPressConfirm', false);
+  const [widgetDirect, setWidgetDirect] = useSetting<boolean>('widgetDirect', false);
+  const [carePlans] = useSetting<Record<string, { nextKm?: number | null; nextDate?: string }>>('carePlan', {});
+  const [careRecords] = useSetting<Record<string, unknown[]>>('careRecords', {});
   const [greetDraft, setGreetDraft] = useState('');
   const [imageBusy, setImageBusy] = useState(false);
   const vehicle = m.vehicle;
@@ -65,6 +71,15 @@ export function Mine() {
   const tariffNow = m.mode === 'ha' ? m.tariff : m.baseTariff;
   const averagePrice = (tariffNow.ac.peak + tariffNow.ac.valley) / 2;
   const hasOperationPin = !!m.operationScope && !m.expired;
+  const careKey = vehicle ? (m.profileScope || '') + ':' + vehicle.id : '';
+  const carePlan = careKey ? carePlans[careKey] : undefined;
+  const careCount = careKey ? (careRecords[careKey]?.length ?? 0) : 0;
+  const odometer = m.current.odometer;
+  const careSummary = carePlan?.nextKm != null
+    ? (odometer != null && carePlan.nextKm <= odometer ? '已到期 · 下次保养 ' + carePlan.nextKm + ' km'
+      : '下次保养 ' + carePlan.nextKm + ' km' + (odometer != null ? '（还剩 ' + Math.max(0, Math.round(carePlan.nextKm - odometer)) + ' km）' : ''))
+    : carePlan?.nextDate ? '下次保养 ' + carePlan.nextDate
+    : careCount ? '已有 ' + careCount + ' 条保养记录 · 未设置下次保养' : '未设置 · 建立保养档案';
   async function copyVin() {
     const vin = vehicle?.vin;
     if (!vin) return;
@@ -130,6 +145,9 @@ export function Mine() {
       <Link className="v14-btn blue block" to="/records">查看行程与充电记录</Link>
     </section>
     <section className="v14-card v14-slim">
+      <RowLink icon="shield" title="车辆保养" sub={careSummary} to="/mine/care" tone="green" />
+    </section>
+    <section className="v14-card v14-slim">
       <RowLink icon="gear" title="车辆管理" sub="车辆信息、共享授权与操作密码" to="/vehicle-manage" tone="amber" />
     </section>
     <section className="v14-card">
@@ -145,6 +163,22 @@ export function Mine() {
       <RowLink icon="layout" title="桌面快捷菜单" sub="编辑快捷指令、控制中心磁贴与小组件按钮" tone="violet" to="/quick-controls" />
       <div className="v14-rowlink static">
         <span className="v14-icon blue"><Icon name="refresh" size={18} /></span>
+        <span className="v14-rowlink-txt"><b>主动刷新</b><small>{autoRefresh ? '按刷新间隔自动查询车况，下拉或点刷新可立即更新' : '已关闭，仅在打开页面或手动刷新时更新车况'}</small></span>
+        <Switch label="主动刷新" checked={autoRefresh} action={() => setAutoRefresh(!autoRefresh)} />
+      </div>
+      <RowLink icon="clock" title="刷新间隔" sub={'每 ' + refreshSeconds + ' 秒刷新车况'} tone="amber" onClick={() => setSheet('refresh')} right={<span className="v14-pill-mini">{refreshSeconds} 秒</span>} />
+      <div className="v14-rowlink static">
+        <span className="v14-icon violet"><Icon name="fingerprint" size={18} /></span>
+        <span className="v14-rowlink-txt"><b>长按确认</b><small>{longPress ? '首页快捷按钮需长按约 0.6 秒才执行' : '已关闭，点击首页快捷按钮直接进入确认'}</small></span>
+        <Switch label="长按确认" checked={longPress} action={() => setLongPress(!longPress)} />
+      </div>
+      <div className="v14-rowlink static">
+        <span className="v14-icon green"><Icon name="layout" size={18} /></span>
+        <span className="v14-rowlink-txt"><b>小组件按钮直接执行</b><small>{widgetDirect ? '桌面小组件按钮直接发送指令，不进入 App' : '已关闭，点击小组件按钮会进入 App 确认'}</small></span>
+        <Switch label="小组件按钮直接执行" checked={widgetDirect} action={() => setWidgetDirect(!widgetDirect)} />
+      </div>
+      <div className="v14-rowlink static">
+        <span className="v14-icon blue"><Icon name="spark" size={18} /></span>
         <span className="v14-rowlink-txt"><b>自动签到</b><small>每天打开 App 时通过零跑官方页面签到</small></span>
         <Switch label="自动签到" checked={m.autoCheckIn.enabled} disabled={!m.autoCheckIn.enabled && (!m.autoCheckIn.available || m.expired)} action={m.autoCheckIn.toggle} />
       </div>
@@ -152,8 +186,8 @@ export function Mine() {
     <section className="v14-card">
       <CardTitle icon="gear" tone="blue">更多设置</CardTitle>
       <RowLink icon="sun" title="外观与主题" sub={'主题颜色 ' + themeModes[m.theme as ThemeMode] + ' · 动态天气特效'} tone="pink" to="/mine/appearance" />
-      <RowLink icon="key" title="车辆密码" sub={hasOperationPin ? '操作密码用于控车确认' : '登录零跑账号并选择车辆后设置'} tone="amber" to="/operation-pin"
-        right={<span className="v14-pill-mini">{hasOperationPin ? '已保存' : '未设置'}</span>} />
+      <RowLink icon="key" title="车辆密码" sub={hasOperationPin ? '操作密码用于控车确认，可改为验证后自动使用' : '登录零跑账号并选择车辆后设置'} tone="amber" to="/operation-pin"
+        right={<span className="v14-pill-mini">{hasOperationPin ? '已保存 · 自动使用' : '未设置'}</span>} />
       <RowLink icon="layout" title="桌面卡片预览" sub="预览中号、大号小组件与透明度" tone="blue" to="/widgets?from=mine" />
       <RowLink icon="map" title="高德地图 Key" sub="用于车辆位置与地址解析" tone="green" onClick={() => setSheet('amap')}
         right={<span className="v14-pill-mini">{key ? '已配置' : '未配置'}</span>} />
@@ -163,6 +197,7 @@ export function Mine() {
     <section className="v14-card">
       <CardTitle icon="shield" tone="blue">支持与帮助</CardTitle>
       <RowLink icon="file" title="记录与数据源" sub="切换数据来源、导出记录与查看同步范围" tone="blue" to="/records-source" />
+      <RowLink icon="download" title="本地数据备份" sub="导出脱敏记录，备份文件含行驶位置请妥善保管" tone="green" to="/records-source" />
       <RowLink icon="info" title="常见问题与诊断" sub="车况未更新、会话失效与功能缺失排查" tone="green" to="/states" />
       <RowLink icon="spark" title="使用教程" sub="iPhone 后台记录与后台常驻设置指引" tone="violet" to="/background-guide" />
       <RowLink icon="shield" title="隐私与免责声明" sub="非官方客户端，数据与凭据说明" tone="gray" onClick={() => setSheet('privacy')} />
@@ -198,6 +233,15 @@ export function Mine() {
       <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
     {sheet === 'privacy' && <Sheet title="隐私与免责声明" close={close}><p className="confirm-desc">LeapMore 是非官方客户端，与零跑汽车及其关联公司无关。账号凭据只保存在本机安全存储，所有车况与控车请求直接发往官方服务。</p>
       <p className="confirm-desc">系统版本将授权凭据保存在平台安全存储。脱敏 CSV 只包含日期与记录摘要。</p><button className="btn ghost" onClick={close}>关闭</button></Sheet>}
+    {sheet === 'refresh' && <Sheet title="刷新间隔" sub="主动刷新开启时，按此间隔查询车况" close={close} showClose>
+      <div className="v14-menu">
+        {[15, 30, 60, 120].map(sec => <button key={sec} type="button" className={'v14-menu-row' + (refreshSeconds === sec ? ' on' : '')}
+          onClick={() => { setRefreshSeconds(sec); close(); m.setToast('刷新间隔已设为 ' + sec + ' 秒'); }}>
+          <span><b>每 {sec} 秒</b><small>{sec === 15 ? '更及时，也更耗电与流量' : sec === 30 ? '推荐' : sec === 60 ? '省电，更新稍慢' : '最省电，车况更新较慢'}</small></span>
+          {refreshSeconds === sec && <Icon name="check" size={16} />}
+        </button>)}
+      </div>
+    </Sheet>}
     {sheet === 'cache' && <Sheet title="缓存管理" close={close}><p className="confirm-desc">清理车模下载和地址查询缓存。</p><SheetButtons cancel={close} label="清理缓存" action={() => void clearCache()} />{note && <p role="status">{note}</p>}</Sheet>}
     {sheet === 'about' && <AboutSheet close={close} />}
     {sheet === 'reward' && <RewardSheet close={close} />}

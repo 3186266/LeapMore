@@ -13,7 +13,8 @@ export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: 
   socStart?: number | null; socEnd?: number | null; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[];
   rangeStartKm?: number | null; rangeEndKm?: number | null; rangeComparable?: boolean; reconstructed?: boolean;
   startOdometerKm?: number | null; endOdometerKm?: number | null; lastSampleAt?: number; formerIds?: string[];
-  mileageRemainder?: boolean; startPoint?: Point | null; endPoint?: Point | null };
+  mileageRemainder?: boolean; startPoint?: Point | null; endPoint?: Point | null;
+  mergedFrom?: string[]; mergedAt?: number };
 export type Charge = ChargeSession & { position?: Point; powers: { at: number; value: number }[]; powerTimeline?: MetricSample[]; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[]; group?: 'archive'; active?: boolean;
   energyBasis?: 'official' | 'soc'; sampledId?: string; minRecordedBatteryTempC?: number };
 

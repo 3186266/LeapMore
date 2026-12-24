@@ -13,6 +13,7 @@ import { EnergyPage } from './features/records/Energy';
 import { HAConnect } from './features/records/HA';
 import { AppUpdateProvider } from './features/settings/AppUpdates';
 import { AmapSettings, AppAppearance, BackgroundGuide, Experiments, Mine, OperationPin, States } from './features/settings/pages';
+import { CarePage } from './features/settings/CarePage';
 import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './features/vehicle/Widgets';
 import { WidgetConfigPage } from './features/vehicle/WidgetConfigPage';
 import { CommandProvider } from './features/vehicle/commands';
@@ -194,6 +195,7 @@ function Screen() {
         <Route path="/mine" element={<Mine />} />
         <Route path="/mine/experiments" element={<Experiments />} />
         <Route path="/mine/appearance" element={<AppAppearance />} />
+        <Route path="/mine/care" element={<CarePage />} />
         <Route path="/vehicle-manage" element={<VehicleList manage />} />
         <Route path="/operation-pin" element={<OperationPin />} />
         <Route path="/background-guide" element={<BackgroundGuide />} />
