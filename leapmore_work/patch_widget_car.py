@@ -190,17 +190,14 @@ def main():
         data = zin.read(item.filename)
         if item.filename == ASSETS_PATH:
             data = new_car
-        elif item.filename.endswith('Info.plist'):
-            txt = data.decode('utf-8', 'replace')
-            txt = txt.replace('<key>CFBundleShortVersionString</key>\s*<string>0.3.18</string>',
-                              '<key>CFBundleShortVersionString</key>\n        <string>' + NEW_VER + '</string>')
-            txt = txt.replace('<key>CFBundleVersion</key>\s*<string>33</string>',
-                              '<key>CFBundleVersion</key>\n        <string>' + NEW_BUILD + '</string>')
-            # fallback regex
-            import re
-            txt = re.sub(r'(<key>CFBundleShortVersionString</key>\s*<string>)0\.3\.18(</string>)', r'\g<1>' + NEW_VER + r'\g<2>', txt)
-            txt = re.sub(r'(<key>CFBundleVersion</key>\s*<string>)33(</string>)', r'\g<1>' + NEW_BUILD + r'\g<2>', txt)
-            data = txt.encode('utf-8')
+        elif item.filename in ('Payload/App.app/Info.plist', 'Payload/App.app/PlugIns/LeapWidget.appex/Info.plist'):
+            # only the 2 XML plists; never decode binary plists as text (would corrupt them -> ldid 175)
+            import plistlib
+            assert data[:9] == b'<?xml ver'
+            info = plistlib.loads(data)
+            info['CFBundleShortVersionString'] = NEW_VER
+            info['CFBundleVersion'] = NEW_BUILD
+            data = plistlib.dumps(info, fmt=plistlib.FMT_XML)
         zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
         zi.compress_type = zipfile.ZIP_DEFLATED
         zi.external_attr = item.external_attr
