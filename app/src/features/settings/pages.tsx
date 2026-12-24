@@ -21,7 +21,8 @@ import type { ThemeAccent, ThemeMode } from '../../data/preferences';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, asset, stamp } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { Diagnostics } from './Diagnostics';
-import { AccountProfile } from './AccountProfile';
+import { Mine } from './Mine';
+export { Mine };
 import type { Weather } from '../appearance/VehicleModel';
 
 const appIcons = [
@@ -85,52 +86,6 @@ export function AppAppearance() {
       <p className="tiny muted">设置后在 3D 车模查看器中生效，车模场景会按所选天气显示动态特效。</p>
     </Section>
     <AppIconSettings />
-  </div></>;
-}
-
-export function Mine() {
-  const m = useModelContext();
-  const navigate = useNavigate();
-  const { key } = useAmapKey();
-  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'cache' | 'amap' | 'demo' | null>(null);
-  const [note, setNote] = useState('');
-  const qc = useQueryClient();
-  const close = () => { setSheet(null); setNote(''); };
-  async function clearCache() {
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Filesystem.rmdir({ path: 'cloud3d2', directory: Directory.Data, recursive: true }).catch(() => {});
-      }
-      qc.removeQueries({ queryKey: ['cloud', '3d'] });
-      qc.removeQueries({ queryKey: ['geocode'] });
-      setNote('已清理外观和地址查询缓存。');
-    } catch { setNote('无法清理缓存。'); }
-  }
-  return <><AppBar title="我的" back="/home" /><div className="page settings-page">
-    <AccountProfile key={m.profileScope} />
-    {m.demo && <div className="list-card"><Row list icon="climatePresets" title="演示情景" onClick={() => setSheet('demo')} /></div>}
-    <div className="list-card"><Row list icon="car" title="车辆管理" right={m.vehicles.length + ' 辆'} to="/vehicle-manage" />
-      <Row list icon="key" title="车辆授权" to="/vehicle-access" /></div>
-    <div className="list-card"><Row list icon="sun" title="外观" right={themeModes[m.theme]} to="/mine/appearance" />
-      {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷控制" to="/quick-controls" />}
-      <Row list icon="spark" title="实验功能" to="/mine/experiments" />
-      <Row list icon="layout" title="桌面卡片预览" to="/widgets?from=mine" />
-      <Row list icon="map" title="高德地图 Key" right={key ? '已配置' : '未配置'} onClick={() => setSheet('amap')} />
-      <Row list icon="file" title="缓存管理" onClick={() => setSheet('cache')} /></div>
-    <div className="list-card"><Row list icon="shield" title="隐私与免责声明" onClick={() => setSheet('privacy')} />
-      <Row list icon="file" title="故障诊断与导出" to="/states" />
-      <Row list icon="star" title="关于 LeapMore" onClick={() => setSheet('about')} />
-      <Row list icon="heart" title="赞赏作者" onClick={() => setSheet('reward')} /></div>
-    <div className="list-card"><Row list icon="logout" title="退出登录" onClick={() => setSheet('logout')} /></div>
-    <p className="tiny muted settings-footer">LeapMore 是免费提供的非官方项目</p>
-    {sheet === 'amap' && <AmapKeySheet close={close} />}
-    {sheet === 'demo' && m.demo && <DemoSettings close={close} />}
-    {sheet === 'logout' && <Sheet title="退出登录？" close={close}><p className="confirm-desc">退出后需重新登录。本机的记录与设置会保留。</p>
-      <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
-    {sheet === 'privacy' && <Sheet title="隐私与免责声明" close={close}><p className="confirm-desc">{disclaimer}</p><p className="confirm-desc">系统版本将授权凭据保存在平台安全存储。脱敏 CSV 只包含日期与记录摘要。</p><button className="btn ghost" onClick={close}>关闭</button></Sheet>}
-    {sheet === 'cache' && <Sheet title="缓存管理" close={close}><p className="confirm-desc">清理车模下载和地址查询缓存。</p><SheetButtons cancel={close} label="清理缓存" action={() => void clearCache()} />{note && <p role="status">{note}</p>}</Sheet>}
-    {sheet === 'about' && <AboutSheet close={close} />}
-    {sheet === 'reward' && <RewardSheet close={close} />}
   </div></>;
 }
 
@@ -319,28 +274,6 @@ function BackgroundRecorderGuide() {
         <p role="status" className="tiny muted">{note || m.background.notice}</p>
       </>}
   </div></>;
-}
-
-function DemoSettings({ close }: { close: () => void }) {
-  const m = useModelContext();
-  return <Sheet title="演示情景" close={close} showClose className="demo-settings-sheet">
-      <label className="mapping-row"><span>数据状态</span>
-      <Picker aria-label="数据状态" value={m.debug.scenario} onValue={v => { const scenario = v as typeof m.debug.scenario; m.setDebug(s => ({ ...s, scenario })); }}>
-        <option value="normal">正常</option><option value="stale">过期</option><option value="offline">断网</option><option value="pending">待确认</option></Picker></label>
-      <label className="mapping-row"><span>账号</span><Picker aria-label="账号情景" value={m.debug.account} onValue={v => { const account = v as typeof m.debug.account; m.setDebug(s => ({ ...s, account })); }}>
-        <option value="normal">正常</option><option value="expired">会话失效</option><option value="empty">无授权车辆</option></Picker></label>
-      <label className="mapping-row"><span>能源类型</span><Picker aria-label="能源类型" value={m.debug.powertrain} onValue={v => { const powertrain = v as typeof m.debug.powertrain; m.setDebug(s => ({ ...s, powertrain })); }}>
-        <option value="bev">纯电</option><option value="reev">增程</option></Picker></label>
-      <label className="mapping-row"><span>充电状态</span><Picker aria-label="充电情景" value={m.debug.charging} onValue={v => { const charging = v as typeof m.debug.charging; m.setDebug(s => ({ ...s, charging })); }}>
-        <option value="unplugged">未插枪</option><option value="plugged">已插枪</option><option value="charging">充电中</option><option value="done">充电完成</option></Picker></label>
-      <div className="mapping-row"><span>行驶状态</span><div className="demo-driving"><span>{m.debug.driving ? '行驶中' : '已驻车'}</span>
-        <Switch label="模拟行驶" checked={m.debug.driving} action={() => m.setDebug(s => ({ ...s, driving: !s.driving }))} /></div></div>
-      <fieldset className="debug-grants"><legend>共享权限</legend><label><input type="checkbox" checked disabled />基础授权 · 解锁、闭锁</label>
-        {([['control', '车辆控制'], ['location', '车辆定位'], ['mileage', '里程能耗']] as const).map(([key, label]) => <label key={key}>
-          <input type="checkbox" checked={m.debug.grants[key]} onChange={e => m.setDebug(state => ({ ...state, grants: { ...state.grants, [key]: e.target.checked } }))} />{label}
-        </label>)}</fieldset>
-    <button type="button" className="btn secondary" onClick={close}>完成</button>
-  </Sheet>;
 }
 
 export function States() {

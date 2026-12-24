@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { readSetting, saveSetting } from './localDatabase';
 import type { Tariff } from './types';
 
@@ -27,8 +27,25 @@ export const themeAccents = {
 } as const;
 export type ThemeAccent = keyof typeof themeAccents;
 
+const settingListeners = new Map<string, Set<(value: unknown) => void>>();
+
+/** 读写本地设置；同一 key 的多个组件实例保持同步（如首页与「我的」共用欢迎词）。 */
 export function useSetting<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => readSetting(key, initial));
   useEffect(() => { saveSetting(key, value); }, [key, value]);
-  return [value, setValue] as const;
+  useEffect(() => {
+    const listeners = settingListeners.get(key) ?? new Set<(value: unknown) => void>();
+    settingListeners.set(key, listeners);
+    const listener = (next: unknown) => setValue(next as T);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, [key]);
+  const update = useCallback((next: T | ((previous: T) => T)) => {
+    setValue(previous => {
+      const resolved = typeof next === 'function' ? (next as (previous: T) => T)(previous) : next;
+      queueMicrotask(() => settingListeners.get(key)?.forEach(listener => listener(resolved)));
+      return resolved;
+    });
+  }, [key]);
+  return [value, update] as const;
 }

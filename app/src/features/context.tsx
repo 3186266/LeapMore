@@ -387,6 +387,7 @@ function useModel(widgetControl: boolean) {
     doors: simulated ? [false, false, false, false] as (boolean | null)[] : liveState?.doors,
     sunshadeOpen: liveState?.sunshadeOpen ?? null,
     inside: simulated ? 24 : liveState?.insideTempC ?? null,
+    outside: simulated ? 8 : liveState?.outsideTempC ?? null,
     batteryTemperature: simulated ? { celsius: 23, at: undefined, source: 'demo' as const, heating: false } : batteryTemperature,
     charging: simulated ? debug.charging : liveState?.charging ?? 'unknown',
     power: simulated && debug.charging === 'charging' ? 6.3 : liveState?.chargingPowerKw ?? null,

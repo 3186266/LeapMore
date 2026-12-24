@@ -14,6 +14,7 @@ import { HAConnect } from './features/records/HA';
 import { AppUpdateProvider } from './features/settings/AppUpdates';
 import { AmapSettings, AppAppearance, BackgroundGuide, Experiments, Mine, OperationPin, States } from './features/settings/pages';
 import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './features/vehicle/Widgets';
+import { WidgetConfigPage } from './features/vehicle/WidgetConfigPage';
 import { CommandProvider } from './features/vehicle/commands';
 import { PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
 import { VehicleControl } from './features/vehicle/VehicleControl';
@@ -28,7 +29,7 @@ import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
 
 const tabs = [
-  ['/home', '车辆', 'car'], ['/records', '记录', 'route'], ['/energy', '统计', 'chart'], ['/mine', '我的', 'user'],
+  ['/home', '车辆', 'car'], ['/records', '行程', 'route'], ['/charging', '充电', 'plug'], ['/mine', '我的', 'user'],
 ] as const;
 const mineRoutes = ['/mine', '/mine/appearance', '/mine/experiments'];
 const watchSize = (callback: () => void) => {
@@ -123,7 +124,7 @@ function Screen() {
   const scrollingPage = path === '/records' ? path + location.search : path;
   const atHome = path === '/home';
   const atEnergy = path === '/energy';
-  const navigationHidden = usePageScroll(body, scrollingPage, { hideNavigation: path === '/records', rebound: !atHome });
+  const navigationHidden = usePageScroll(body, scrollingPage, { hideNavigation: false, rebound: !atHome });
   const compact = useSyncExternalStore(watchSize, compactSize);
   const tab = tabs.findIndex(t => t[0] === path);
   const preview = import.meta.env.DEV && new URLSearchParams(location.search).has('preview') && path === '/widgets';
@@ -199,6 +200,7 @@ function Screen() {
         <Route path="/amap" element={<AmapSettings />} />
         <Route path="/states" element={<States />} />
         <Route path="/widgets" element={<WidgetPreview />} />
+        <Route path="/widgets/config" element={<WidgetConfigPage />} />
         <Route path="/quick-controls" element={<QuickControlSettings />} />
         <Route path="/quick-action" element={<QuickAction key={location.key} />} />
         <Route path="/widget-action" element={<WidgetAction />} />

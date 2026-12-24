@@ -1,0 +1,227 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { useQueryClient } from '@tanstack/react-query';
+import { useModelContext } from '../context';
+import { AmapKeySheet, useAmapKey } from '../vehicle/AmapKey';
+import { AboutSheet } from './AppUpdates';
+import { RewardSheet } from './RewardSheet';
+import { AccountProfile } from './AccountProfile';
+import { pickCarImage } from './carImage';
+import { useSetting } from '../../data/preferences';
+import type { ThemeMode } from '../../data/preferences';
+import { themeModes } from '../../data/preferences';
+import { Picker } from '../../ui/Picker';
+import { Switch, Sheet, SheetButtons } from '../../ui/components';
+import { Icon } from '../../ui/Icon';
+import type { IconName } from '../../ui/Icon';
+import { TariffSheet } from '../records/pages';
+
+type Tone = 'violet' | 'blue' | 'green' | 'amber' | 'pink' | 'gray';
+
+function RowLink({ icon, title, sub, right, to, onClick, tone = 'blue' }: {
+  icon: IconName; title: string; sub?: ReactNode; right?: ReactNode; to?: string; onClick?: () => void; tone?: Tone;
+}) {
+  const body = <>
+    <span className={`v14-icon ${tone}`}><Icon name={icon} size={18} /></span>
+    <span className="v14-rowlink-txt"><b>{title}</b>{sub && <small>{sub}</small>}</span>
+    <span className="v14-rowlink-right">{right}{to && <Icon name="chevron" size={15} />}</span>
+  </>;
+  return to ? <Link className="v14-rowlink" to={to}>{body}</Link>
+    : <button type="button" className="v14-rowlink" onClick={onClick}>{body}</button>;
+}
+
+function CardTitle({ icon, children, tone = 'dark' }: { icon: IconName; children: ReactNode; tone?: 'dark' | 'blue' | 'green' }) {
+  return <div className={'v14-card-title ' + tone}><span className="v14-card-title-txt"><Icon name={icon} size={16} />{children}</span></div>;
+}
+
+export function Mine() {
+  const m = useModelContext();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { key } = useAmapKey();
+  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'amap' | 'demo' | 'greeting' | 'carimage' | 'tariff' | 'cache' | null>(null);
+  const [note, setNote] = useState('');
+  const close = () => { setSheet(null); setNote(''); };
+  const [greeting, setGreeting] = useSetting<string>('homeGreeting', '尊贵的零跑车主');
+  const [carImage, setCarImage] = useSetting<string>('homeCarImage', '');
+  const [bgText] = useSetting<string>('widgetBgText', 'LEAP');
+  const [sinceMap, setSinceMap] = useSetting<Record<string, number>>('vehicleSince', {});
+  const [greetDraft, setGreetDraft] = useState('');
+  const [imageBusy, setImageBusy] = useState(false);
+  const vehicle = m.vehicle;
+  const sinceKey = vehicle ? (m.profileScope || '') + ':' + vehicle.id : '';
+  useEffect(() => {
+    if (!sinceKey || !vehicle) return;
+    setSinceMap(previous => previous[sinceKey] ? previous : { ...previous, [sinceKey]: Date.now() });
+  }, [sinceKey, !!vehicle]);
+  const since = sinceMap[sinceKey];
+  const days = since ? Math.max(1, Math.floor((Date.now() - since) / 86_400_000) + 1) : null;
+  const capacity = m.energySettings.capacityKwh;
+  const modelLine = [vehicle?.model, vehicle?.year ? vehicle.year + '款' : '', vehicle?.carType].filter(Boolean).join(' · ');
+  const powertrain = m.powertrainInfo.type === 'reev' ? '增程' : '纯电';
+  const tariffNow = m.mode === 'ha' ? m.tariff : m.baseTariff;
+  const averagePrice = (tariffNow.ac.peak + tariffNow.ac.valley) / 2;
+  const hasOperationPin = !!m.operationScope && !m.expired;
+  async function copyVin() {
+    const vin = vehicle?.vin;
+    if (!vin) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(vin);
+      else {
+        const area = document.createElement('textarea');
+        area.value = vin; area.style.position = 'fixed'; area.style.opacity = '0';
+        document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+      }
+      m.setToast('已复制车架号');
+    } catch { m.setToast('复制失败，请长按车架号手动复制'); }
+  }
+  async function clearCache() {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Filesystem.rmdir({ path: 'cloud3d2', directory: Directory.Data, recursive: true }).catch(() => {});
+      }
+      qc.removeQueries({ queryKey: ['cloud', '3d'] });
+      qc.removeQueries({ queryKey: ['geocode'] });
+      setNote('已清理外观和地址查询缓存。');
+    } catch { setNote('无法清理缓存。'); }
+  }
+  async function chooseCarImage(file: File) {
+    setImageBusy(true); setNote('');
+    try { setCarImage(await pickCarImage(file)); m.setToast('已更换车辆图片'); }
+    catch { setNote('无法读取图片，请选择 15 MB 以内的 JPG、PNG 或 WebP。'); }
+    finally { setImageBusy(false); }
+  }
+  return <><header className="v14-head">
+    <div className="v14-head-row">
+      <Link className="v14-pill plain" to="/mine/experiments"><Icon name="calendar" size={15} />签到 <b className="num">0</b> 能量</Link>
+      <button type="button" className="v14-pill blue" onClick={() => setSheet('about')}><Icon name="bell" size={15} />公告</button>
+    </div>
+    <h1 className="v14-title">我的</h1>
+  </header>
+  <div className="page v14-page settings-page">
+    {m.demo && <div className="v14-card v14-slim"><RowLink icon="climatePresets" title="演示情景" sub="切换数据状态、账号情景与模拟行驶" onClick={() => setSheet('demo')} tone="amber" /></div>}
+    <section className="v14-card v14-mine-card">
+      <CardTitle icon="car" tone="blue">我的零跑</CardTitle>
+      <div className="v14-days">
+        <span>已陪伴 <b className="num">{days === null ? '—' : days}</b> 天</span>
+        <span className="v14-chip blue">{powertrain}</span>
+      </div>
+      <div className="v14-model-line">{modelLine || '车辆信息读取中…'}</div>
+      <div className="v14-stat2">
+        <div><small><Icon name="battery" size={13} />电池容量</small><b className="num">{capacity === null ? '—' : capacity}<i>kWh</i></b></div>
+        <div><small><Icon name="route" size={13} />CLTC 续航</small><b className="num">—<i>km</i></b></div>
+      </div>
+      <div className="v14-vin">
+        <div><small>车架号 VIN</small><b className="num">{vehicle?.vin || '—'}</b></div>
+        <button type="button" className="v14-chip-btn" onClick={() => void copyVin()} disabled={!vehicle?.vin}><Icon name="file" size={13} />复制</button>
+      </div>
+      <AccountProfile key={m.profileScope} />
+    </section>
+    <section className="v14-card">
+      <CardTitle icon="route" tone="blue">行程与充电记录</CardTitle>
+      <div className="v14-inline2">
+        <div><small>记录来源</small><b>{m.source === 'ha' ? 'HA 同步' : m.source === 'hybrid' ? '手机 + HA' : m.source === 'off' ? '已关闭' : '手机记录'}</b></div>
+        <div><small>已保存</small><b className="num">{m.records.trips.length} 段 · {m.records.charges.length} 次</b></div>
+      </div>
+      <p className="v14-note">行程和充电记录保存在本机，可随时切换数据来源或导出脱敏 CSV。</p>
+      <Link className="v14-btn blue block" to="/records">查看行程与充电记录</Link>
+    </section>
+    <section className="v14-card v14-slim">
+      <RowLink icon="gear" title="车辆管理" sub="车辆信息、共享授权与操作密码" to="/vehicle-manage" tone="amber" />
+    </section>
+    <section className="v14-card">
+      <CardTitle icon="spark" tone="blue">个性化</CardTitle>
+      <RowLink icon="edit" title="首页欢迎词" sub={greeting || '尊贵的零跑车主'} tone="violet" onClick={() => { setGreetDraft(greeting || ''); setSheet('greeting'); }} />
+      <RowLink icon="layout" title="首页车辆图片" sub={carImage ? '自定义车辆图片' : '默认车辆图片'} tone="blue" onClick={() => setSheet('carimage')} />
+      <RowLink icon="chart" title="小组件配置" sub={`背景文字 ${bgText || 'LEAP'} · ${carImage ? '自定义车辆图片' : '默认车辆图片'}`} tone="green" to="/widgets/config" />
+    </section>
+    <section className="v14-card">
+      <CardTitle icon="climatePresets" tone="blue">偏好设置</CardTitle>
+      <RowLink icon="car" title="一键备车" sub="编辑当前车辆的备车选项" tone="blue" to="/control" />
+      <RowLink icon="wallet" title="电费设置" sub={'参考电价 ' + averagePrice.toFixed(2) + ' 元/度 · 影响行程和充电的费用估算'} tone="green" onClick={() => setSheet('tariff')} />
+      <RowLink icon="layout" title="桌面快捷菜单" sub="编辑快捷指令、控制中心磁贴与小组件按钮" tone="violet" to="/quick-controls" />
+      <div className="v14-rowlink static">
+        <span className="v14-icon blue"><Icon name="refresh" size={18} /></span>
+        <span className="v14-rowlink-txt"><b>自动签到</b><small>每天打开 App 时通过零跑官方页面签到</small></span>
+        <Switch label="自动签到" checked={m.autoCheckIn.enabled} disabled={!m.autoCheckIn.enabled && (!m.autoCheckIn.available || m.expired)} action={m.autoCheckIn.toggle} />
+      </div>
+    </section>
+    <section className="v14-card">
+      <CardTitle icon="gear" tone="blue">更多设置</CardTitle>
+      <RowLink icon="sun" title="外观与主题" sub={'主题颜色 ' + themeModes[m.theme as ThemeMode] + ' · 动态天气特效'} tone="pink" to="/mine/appearance" />
+      <RowLink icon="key" title="车辆密码" sub={hasOperationPin ? '操作密码用于控车确认' : '登录零跑账号并选择车辆后设置'} tone="amber" to="/operation-pin"
+        right={<span className="v14-pill-mini">{hasOperationPin ? '已保存' : '未设置'}</span>} />
+      <RowLink icon="layout" title="桌面卡片预览" sub="预览中号、大号小组件与透明度" tone="blue" to="/widgets?from=mine" />
+      <RowLink icon="map" title="高德地图 Key" sub="用于车辆位置与地址解析" tone="green" onClick={() => setSheet('amap')}
+        right={<span className="v14-pill-mini">{key ? '已配置' : '未配置'}</span>} />
+      <RowLink icon="trash" title="缓存管理" sub="车模下载与地址查询缓存" tone="gray" onClick={() => setSheet('cache')} />
+      {Capacitor.getPlatform() === 'android' && <RowLink icon="gear" title="快捷控制" sub="控制中心磁贴绑定" tone="violet" to="/quick-controls" />}
+    </section>
+    <section className="v14-card">
+      <CardTitle icon="shield" tone="blue">支持与帮助</CardTitle>
+      <RowLink icon="file" title="记录与数据源" sub="切换数据来源、导出记录与查看同步范围" tone="blue" to="/records-source" />
+      <RowLink icon="info" title="常见问题与诊断" sub="车况未更新、会话失效与功能缺失排查" tone="green" to="/states" />
+      <RowLink icon="spark" title="使用教程" sub="iPhone 后台记录与后台常驻设置指引" tone="violet" to="/background-guide" />
+      <RowLink icon="shield" title="隐私与免责声明" sub="非官方客户端，数据与凭据说明" tone="gray" onClick={() => setSheet('privacy')} />
+      <RowLink icon="star" title="关于 LeapMore" sub="版本更新与开源信息" tone="amber" onClick={() => setSheet('about')} />
+      <RowLink icon="heart" title="赞赏作者" sub="支持 LeapMore 继续更新" tone="pink" onClick={() => setSheet('reward')} />
+    </section>
+    <section className="v14-card v14-account">
+      <CardTitle icon="user" tone="dark">账号操作</CardTitle>
+      <button type="button" className="v14-logout" onClick={() => setSheet('logout')}><Icon name="logout" size={18} />退出登录</button>
+    </section>
+    <p className="tiny muted settings-footer">LeapMore 是免费提供的非官方项目</p>
+    {sheet === 'amap' && <AmapKeySheet close={close} />}
+    {sheet === 'demo' && m.demo && <DemoSettings close={close} />}
+    {sheet === 'tariff' && <TariffSheet close={close} />}
+    {sheet === 'greeting' && <Sheet title="首页欢迎词" sub="显示在首页顶部，最多 16 个字符" close={close} showClose>
+      <label className="field"><input aria-label="首页欢迎词" maxLength={16} placeholder="尊贵的零跑车主" value={greetDraft}
+        onChange={event => setGreetDraft(event.target.value)} /></label>
+      <p className="tiny muted">留空会恢复默认的「尊贵的零跑车主」。</p>
+      <SheetButtons cancel={close} label="保存欢迎词" action={() => { setGreeting(greetDraft.trim() || '尊贵的零跑车主'); close(); }} />
+    </Sheet>}
+    {sheet === 'carimage' && <Sheet title="首页车辆图片" sub="显示在首页续航卡片右侧" close={close} showClose>
+      <div className="v14-imgbox">{carImage ? <img src={carImage} alt="当前车辆图片" /> :
+        <span className="tiny muted">当前使用默认车辆图片（API 提供的车模 / 3D 车模）</span>}</div>
+      <div className="v14-btnrow">
+        <label className={'v14-btn blue' + (imageBusy ? ' disabled' : '')}><input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusy}
+          onChange={event => { const file = event.target.files?.[0]; if (file) void chooseCarImage(file); event.target.value = ''; }} />{imageBusy ? '正在读取…' : '选择图片'}</label>
+        <button type="button" className="v14-btn ghost" disabled={!carImage} onClick={() => setCarImage('')}>恢复默认</button>
+      </div>
+      {note && <p className="tiny muted" role="status">{note}</p>}
+      <p className="tiny muted">图片只保存在本机。留空或点「恢复默认」会回到默认车辆图片。</p>
+    </Sheet>}
+    {sheet === 'logout' && <Sheet title="退出登录？" close={close}><p className="confirm-desc">退出后需重新登录。本机的记录与设置会保留。</p>
+      <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
+    {sheet === 'privacy' && <Sheet title="隐私与免责声明" close={close}><p className="confirm-desc">LeapMore 是非官方客户端，与零跑汽车及其关联公司无关。账号凭据只保存在本机安全存储，所有车况与控车请求直接发往官方服务。</p>
+      <p className="confirm-desc">系统版本将授权凭据保存在平台安全存储。脱敏 CSV 只包含日期与记录摘要。</p><button className="btn ghost" onClick={close}>关闭</button></Sheet>}
+    {sheet === 'cache' && <Sheet title="缓存管理" close={close}><p className="confirm-desc">清理车模下载和地址查询缓存。</p><SheetButtons cancel={close} label="清理缓存" action={() => void clearCache()} />{note && <p role="status">{note}</p>}</Sheet>}
+    {sheet === 'about' && <AboutSheet close={close} />}
+    {sheet === 'reward' && <RewardSheet close={close} />}
+  </div></>;
+}
+
+function DemoSettings({ close }: { close: () => void }) {
+  const m = useModelContext();
+  return <Sheet title="演示情景" close={close} showClose className="demo-settings-sheet">
+    <label className="mapping-row"><span>数据状态</span>
+      <Picker aria-label="数据状态" value={m.debug.scenario} onValue={v => { const scenario = v as typeof m.debug.scenario; m.setDebug(s => ({ ...s, scenario })); }}>
+        <option value="normal">正常</option><option value="stale">过期</option><option value="offline">断网</option><option value="pending">待确认</option></Picker></label>
+    <label className="mapping-row"><span>账号</span><Picker aria-label="账号情景" value={m.debug.account} onValue={v => { const account = v as typeof m.debug.account; m.setDebug(s => ({ ...s, account })); }}>
+      <option value="normal">正常</option><option value="expired">会话失效</option><option value="empty">无授权车辆</option></Picker></label>
+    <label className="mapping-row"><span>能源类型</span><Picker aria-label="能源类型" value={m.debug.powertrain} onValue={v => { const powertrain = v as typeof m.debug.powertrain; m.setDebug(s => ({ ...s, powertrain })); }}>
+      <option value="bev">纯电</option><option value="reev">增程</option></Picker></label>
+    <label className="mapping-row"><span>充电状态</span><Picker aria-label="充电情景" value={m.debug.charging} onValue={v => { const charging = v as typeof m.debug.charging; m.setDebug(s => ({ ...s, charging })); }}>
+      <option value="unplugged">未插枪</option><option value="plugged">已插枪</option><option value="charging">充电中</option><option value="done">充电完成</option></Picker></label>
+    <div className="mapping-row"><span>行驶状态</span><div className="demo-driving"><span>{m.debug.driving ? '行驶中' : '已驻车'}</span>
+      <Switch label="模拟行驶" checked={m.debug.driving} action={() => m.setDebug(s => ({ ...s, driving: !s.driving }))} /></div></div>
+    <fieldset className="debug-grants"><legend>共享权限</legend><label><input type="checkbox" checked disabled />基础授权 · 解锁、闭锁</label>
+      {([['control', '车辆控制'], ['location', '车辆定位'], ['mileage', '里程能耗']] as const).map(([key, label]) => <label key={key}>
+        <input type="checkbox" checked={m.debug.grants[key]} onChange={e => m.setDebug(state => ({ ...state, grants: { ...state.grants, [key]: e.target.checked } }))} />{label}
+      </label>)}</fieldset>
+    <button type="button" className="btn secondary" onClick={close}>完成</button>
+  </Sheet>;
+}

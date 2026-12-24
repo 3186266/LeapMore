@@ -1,6 +1,7 @@
 import { TimePicker } from '../../ui/Picker';
 import { useState } from 'react';
-import { AppBar, Hint, Section, Seg, clock, stamp, Switch, value } from '../../ui/components';
+import { Link } from 'react-router-dom';
+import { AppBar, Hint, Section, Seg, Sheet, clock, stamp, Switch, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { chargeProgress, chargeTiming, shortMinutes } from '../../data/chargeTiming';
@@ -10,6 +11,7 @@ import { CabinHeatingRows, chargeLabels, useVehicleControls } from './controls';
 import { BatteryPreheat } from './BatteryPreheat';
 import { useChargingConfig } from './chargeSchedules';
 import { repeatLabel, WeekdaySelector } from './WeekdaySelector';
+import { ChargeRecordCard } from '../records/SummaryCards';
 
 const modes = [['cool', '制冷'], ['heat', '制热'], ['vent', '通风'], ['def', '除霜']] as const;
 const speeds = [1, 2, 3, 4, 5].map(i => [i, i] as const);
@@ -106,30 +108,61 @@ export function ChargingPage() {
   });
   const estimated = timing.source === 'estimate';
   const timeHint = estimated ? '按当前功率与容量估算' : timing.source === 'vehicle' ? '车端上报' : '';
-  return <><AppBar title="充电" back="/home" /><div className="page no-nav charging-settings">
+  const [menu, setMenu] = useState(false);
+  const latestCharge = model.records.charges.reduce<typeof model.records.charges[number] | undefined>((latest, row) => !latest || row.startedAt > latest.startedAt ? row : latest, undefined);
+  const smallRadius = 23, smallCircumference = 2 * Math.PI * smallRadius;
+  const socShown = Math.min(100, Math.max(0, current.soc ?? 0));
+  const gunText = chargeState === 'unplugged' || chargeState === 'unknown' ? '未连接' : '已连接';
+  const chargeText = chargeState === 'charging' ? '充电中' : chargeState === 'done' ? '已充满' : chargeState === 'plugged' ? '等待充电' : '未充电';
+  const preheatText = temperature?.heating ? '预热中' : '未预热';
+  function jump(id: string) {
+    setMenu(false);
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  return <><header className="v14-head">
+    <div className="v14-head-row">
+      <button type="button" className="v14-pill" onClick={() => setMenu(true)}><Icon name="layout" size={15} />菜单</button>
+      <Link className="v14-pill blue" to="/energy"><Icon name="chart" size={15} />统计</Link>
+    </div>
+    <h1 className="v14-title">充电</h1>
+  </header>
+  <div className="page v14-page charging-settings">
     <ControlNotice />
-    {planFailed && <div className="between"><span className="tiny muted" role="status">充电设置读取失败，当前上限与预约未知。</span>
+    {planFailed && <div className="between v14-inline-note"><span className="tiny muted" role="status">充电设置读取失败，当前上限与预约未知。</span>
       <button type="button" className="btn secondary sm" disabled={chargingConfig.isFetching} onClick={() => void chargingConfig.refetch()}>重新读取</button></div>}
     {planLoading && <div className="tiny muted" role="status">正在读取充电设置…</div>}
     {planUnset && <div className="tiny muted" role="status">云端还没有这辆车的充电计划，下面显示的是默认值（上限 80%、不预约），直接设置即可。</div>}
-    <div className="card charging-status"><div className="between"><div><b>{title}</b>
-      {current.power !== null && chargeState === 'charging' && <div className="tiny muted">{value(current.power, 1)} kW</div>}</div>
-      {chargeState === 'unplugged' && <span className="pill">待机</span>}
-      {chargeState === 'plugged' && <span className="pill warn">已插枪</span>}</div>
-      <div className="charge-status-body"><div className="ring"><svg viewBox="0 0 142 142"><circle cx="71" cy="71" r={radius} fill="none" stroke="var(--card-2)" strokeWidth="9" />
-        <circle cx="71" cy="71" r={radius} fill="none" stroke="var(--accent)" strokeWidth="9" strokeLinecap="round"
-          strokeDasharray={circumference} strokeDashoffset={circumference * (1 - Math.min(100, Math.max(0, current.soc ?? 0)) / 100)} /></svg>
-        <div className="center"><b className="num">{value(current.soc)}{current.soc !== null && '%'}</b><span>当前电量</span></div></div>
-      <div className="charge-readings">
-        <div><span className="metric-label"><Icon name="route" size={14} />纯电续航</span><b className="num">{value(current.electricRange)} <small>km</small></b></div>
-        <div><span className="metric-label"><Icon name="clock" size={14} />剩余时间</span>
-          <b className="num">{shortMinutes(timing.remainingMin)}</b>
-          {timeHint && <small>{timeHint}</small>}</div>
-        <div><span className="metric-label"><Icon name="clock" size={14} />所需时间</span>
-          <b className="num">{shortMinutes(timing.totalMin)}</b>
-          {timing.finishAt !== null && <small>预计 {clock(timing.finishAt)} 充满</small>}
-          {charging && timing.totalMin === null && <small>需记录到本次开始电量</small>}</div>
-      </div></div>
+    <section className="v14-card v14-assist" aria-label="充电助手">
+      <div className="v14-assist-head">
+        <div className="v14-mini-ring">
+          <svg viewBox="0 0 56 56" aria-hidden="true">
+            <circle cx="28" cy="28" r={smallRadius} fill="none" stroke="var(--v14-chip)" strokeWidth="5" />
+            <circle cx="28" cy="28" r={smallRadius} fill="none" stroke="var(--v14-green)" strokeWidth="5" strokeLinecap="round"
+              strokeDasharray={smallCircumference} strokeDashoffset={smallCircumference * (1 - socShown / 100)} transform="rotate(-90 28 28)" />
+          </svg>
+          <div className="v14-mini-ring-txt"><b className="num">{value(current.soc)}</b><small>SOC%</small></div>
+        </div>
+        <div className="v14-assist-title"><b>充电助手</b><small>充电状态与电池预热</small></div>
+        <button type="button" className="v14-chev" aria-label="充电设置菜单" onClick={() => setMenu(true)}><Icon name="chevron" size={18} /></button>
+      </div>
+      <div className="v14-assist-grid">
+        <div><small>充电枪</small><b>{gunText}</b></div>
+        <div><small>充电</small><b>{chargeText}</b></div>
+        <div><small>电池预热</small><b>{preheatText}</b></div>
+      </div>
+      <div className="v14-kpis">
+        <div><small>电压</small><b className="num">— <i>V</i></b></div>
+        <div><small>电流</small><b className="num">— <i>A</i></b></div>
+        <div><small>电池温度</small><b className="num">{value(temperature?.celsius, 1)} <i>°C</i></b></div>
+        <div><small>当前功率</small><b className="num">{value(current.power, 1)} <i>kW</i></b></div>
+      </div>
+      <div className="v14-timing">
+        <div><small><Icon name="route" size={13} />纯电续航</small><b className="num">{value(current.electricRange)} <i>km</i></b></div>
+        <div><small><Icon name="clock" size={13} />剩余时间</small><b className="num">{shortMinutes(timing.remainingMin)}</b>{timeHint && <em>{timeHint}</em>}</div>
+        <div><small><Icon name="clock" size={13} />所需时间</small><b className="num">{shortMinutes(timing.totalMin)}</b>
+          {timing.finishAt !== null && <em>预计 {clock(timing.finishAt)} 充满</em>}
+          {charging && timing.totalMin === null && <em>需记录到本次开始电量</em>}</div>
+      </div>
       {charging && timing.source === 'none' && <div className="tiny muted charge-time-note" role="status">
         车辆未上报剩余时间，当前也没读到充电功率，暂时无法估算。稍等一次车况刷新即可。</div>}
       {charging && estimated && <div className="tiny muted charge-time-note">
@@ -139,35 +172,55 @@ export function ChargingPage() {
         aria-label="本次充电进度"><span style={{ width: chargeProgress(current.soc, activeCharge?.socStart ?? null, targetSoc) + '%' }} /></div>}
       <div className="tiny muted charge-temperature">{temperature ? <>电池最低温 <b className="num">{value(temperature.celsius, 1)}°C</b>
         {!simulated && <>（{temperature.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temperature.at)}）</>}
-        {temperature.heating && ' · 上报时加热中'}</> : '电池温度暂无读数'}</div></div>
+        {temperature.heating && ' · 上报时加热中'}</> : '电池温度暂无读数'}</div>
+    </section>
+    <button type="button" className="v14-banner" onClick={() => jump('charge-limit')}>
+      <span><b>{charging ? '正在充电 · 当前功率 ' + value(current.power, 1) + ' kW' : '充电上限 ' + (shownLimit === null ? '—' : shownLimit + '%') + ' · 健康充电' + (health === null ? '未知' : health ? '已开启' : '已关闭')}</b>
+        <small>{charging ? '查看本次充电进度与目标电量' : '点击调整充电上限、健康充电与预约时间'}</small></span>
+      <span className="v14-banner-btn">去设置</span>
+    </button>
+    <ChargeRecordCard charge={latestCharge} />
     <ManualTripCard charging />
-    <Section title="充电上限">
-      <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}
-        aria-label="充电上限" aria-valuetext={shownLimit === null ? '未知' : shownLimit + '%'} disabled={blocked || storedLimit === null} onChange={e => setLimit(e.target.valueAsNumber)}
-        onPointerUp={confirmLimit} onKeyUp={confirmLimit} /><span className="num">{shownLimit === null ? '—' : shownLimit + '%'}</span></div>
-      <div className="cRow"><span className="cIC"><Icon name="battery" size={18} /></span><span className="cL">健康充电</span>{model.canSee('control') ?
-        <Switch checked={health === true} label="健康充电" disabled={blocked}
-          action={() => c.charging({ health: health !== true }, health === true ? '关闭健康充电' : '开启健康充电')} /> :
-        <span className="muted">—</span>}</div>
-      {health === null && model.canSee('control') && !blocked &&
-        <div className="tiny muted">车辆未上报健康充电状态：拨动开关会直接下发一次，回读后自动校正。</div>}
-    </Section>
-    <Section>
-      <div className="cRow"><span className="cIC"><Icon name="clock" size={18} /></span><span className="cL">预约充电</span>{scheduled === null ? <span className="muted">—</span> :
-        <Switch checked={schedule.schedule === true} label="预约充电" disabled={scheduleDisabled}
-          action={() => setSchedule({ ...draftSchedule, schedule: !schedule.schedule })} />}</div>
-      {schedule.schedule && <>
-        <div className="schedule-grid"><label>开始<TimePicker aria-label="开始" value={schedule.start} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, start: v })} /></label>
-          <label>结束<TimePicker aria-label="结束" value={schedule.end} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, end: v })} /></label></div>
-        <WeekdaySelector days={schedule.days} label="充电重复日期" disabled={scheduleDisabled} change={days => setSchedule({ ...draftSchedule, days })} />
-      </>}
-      {(schedule.schedule || scheduleChanged) && <button className="btn secondary sm" disabled={!scheduleChanged || scheduleDisabled ||
-        !!schedule.schedule && (!schedule.start || !schedule.end || schedule.days === null)}
-        onClick={() => c.charging(schedule.schedule ? draftSchedule : { schedule: false }, schedule.schedule ? '保存预约充电' : '关闭预约充电',
-          schedule.schedule ? scheduleDescription : undefined, () => setSchedule({}))}>保存预约</button>}
-    </Section>
+    <div id="charge-limit" className="v14-anchor">
+      <Section title="充电上限">
+        <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}
+          aria-label="充电上限" aria-valuetext={shownLimit === null ? '未知' : shownLimit + '%'} disabled={blocked || storedLimit === null} onChange={e => setLimit(e.target.valueAsNumber)}
+          onPointerUp={confirmLimit} onKeyUp={confirmLimit} /><span className="num">{shownLimit === null ? '—' : shownLimit + '%'}</span></div>
+        <div className="cRow"><span className="cIC"><Icon name="battery" size={18} /></span><span className="cL">健康充电</span>{model.canSee('control') ?
+          <Switch checked={health === true} label="健康充电" disabled={blocked}
+            action={() => c.charging({ health: health !== true }, health === true ? '关闭健康充电' : '开启健康充电')} /> :
+          <span className="muted">—</span>}</div>
+        {health === null && model.canSee('control') && !blocked &&
+          <div className="tiny muted">车辆未上报健康充电状态：拨动开关会直接下发一次，回读后自动校正。</div>}
+      </Section>
+    </div>
+    <div id="charge-schedule" className="v14-anchor">
+      <Section>
+        <div className="cRow"><span className="cIC"><Icon name="clock" size={18} /></span><span className="cL">预约充电</span>{scheduled === null ? <span className="muted">—</span> :
+          <Switch checked={schedule.schedule === true} label="预约充电" disabled={scheduleDisabled}
+            action={() => setSchedule({ ...draftSchedule, schedule: !schedule.schedule })} />}</div>
+        {schedule.schedule && <>
+          <div className="schedule-grid"><label>开始<TimePicker aria-label="开始" value={schedule.start} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, start: v })} /></label>
+            <label>结束<TimePicker aria-label="结束" value={schedule.end} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, end: v })} /></label></div>
+          <WeekdaySelector days={schedule.days} label="充电重复日期" disabled={scheduleDisabled} change={days => setSchedule({ ...draftSchedule, days })} />
+        </>}
+        {(schedule.schedule || scheduleChanged) && <button className="btn secondary sm" disabled={!scheduleChanged || scheduleDisabled ||
+          !!schedule.schedule && (!schedule.start || !schedule.end || schedule.days === null)}
+          onClick={() => c.charging(schedule.schedule ? draftSchedule : { schedule: false }, schedule.schedule ? '保存预约充电' : '关闭预约充电',
+            schedule.schedule ? scheduleDescription : undefined, () => setSchedule({}))}>保存预约</button>}
+      </Section>
+    </div>
     <BatteryPreheat />
-  </div></>;
+  </div>
+  {menu && <Sheet title="充电" close={() => setMenu(false)} showClose className="v14-menu-sheet">
+    <div className="v14-menu">
+      <button type="button" className="v14-menu-row" onClick={() => jump('charge-limit')}><span><b>充电上限与健康充电</b><small>设置充电目标电量与电池保护</small></span><Icon name="chevron" size={15} /></button>
+      <button type="button" className="v14-menu-row" onClick={() => jump('charge-schedule')}><span><b>预约充电</b><small>设置开始、结束时间与重复日期</small></span><Icon name="chevron" size={15} /></button>
+      <Link className="v14-menu-row" to="/records?tab=charges" onClick={() => setMenu(false)}><span><b>全部充电记录</b><small>按时间查看历史充电与费用</small></span><Icon name="chevron" size={15} /></Link>
+      <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}><span><b>记录与数据源</b><small>云端充电记录、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
+    </div>
+  </Sheet>}
+  </>;
 }
 export function DrivingLock() {
   return <><AppBar title="行车中无法控车" back="/home" /><div className="page no-nav">

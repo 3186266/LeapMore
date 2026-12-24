@@ -8,7 +8,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useModelContext } from '../context';
-import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, clock, stamp, value } from '../../ui/components';
+import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, clock, stamp, value } from '../../ui/components';
 import { SlidingSelector } from '../../ui/SlidingSelector';
 import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
@@ -35,6 +35,7 @@ import { TripThumbnail } from './TripThumbnail';
 import { ChargeThumbnail } from './ChargeThumbnail';
 import { useRecordSwipe } from './useRecordSwipe';
 import { ExportRecords } from './ExportRecords';
+import { TripCard } from './SummaryCards';
 
 const types = { ac: '交流 · 慢充', dc: '直流 · 快充', mixed: '多种类型', unknown: '类型未知' };
 const socText = (soc: number | null | undefined) => soc == null ? '—' : value(soc, 1) + '%';
@@ -216,7 +217,10 @@ export function RecordsPage() {
   const [search, update] = useSearchParams();
   const [legacyView] = useState(() => readSetting<TripView>('tripListView', 'thumbnail'));
   const [views, setViews] = useSetting<{ trips: TripView; charges: TripView }>('recordListViews',
-    { trips: legacyView === 'cards' ? 'cards' : 'thumbnail', charges: 'thumbnail' });
+    { trips: 'cards', charges: 'thumbnail' });
+  const [menu, setMenu] = useState(false);
+  const [hideAddress, setHideAddress] = useSetting<boolean>('tripHideAddress', false);
+  const [compactTrips, setCompactTrips] = useSetting<boolean>('tripCompact', false);
   const { style: mapStyle } = useMapStyle();
   const [pendingDelete, setPendingDelete] = useState<{ scope: string; trip: Trip }>();
   const [deleteIssue, setDeleteIssue] = useState('');
@@ -283,17 +287,19 @@ export function RecordsPage() {
     }
   }
   if (search.get('tab') === 'cost') return <Navigate to="/energy?section=cost" replace />;
-  return <><AppBar title={permitted ?
-    <SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /> : '记录'}
-    back="/home" className="records-appbar"
-    action={<div className="records-actions" role="group" aria-label="记录视图与设置">
-      {permitted && <RecordRange kind={tab ? '充电' : '行程'} period={period} select={m.setRecordPeriod} />}
-      {permitted && !recent && <button type="button" className="appbar-action icon-action" aria-label={tab ? '充电显示' : '行程显示'}
-        title={tripViews.find(([key]) => key === tripView)?.[1]} onClick={cycleTripView}>
-        <Icon name="layout" size={16} />
-      </button>}
-      <Link className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="climatePresets" size={16} /></Link>
-    </div>} />
+  return <><header className="v14-head">
+    <div className="v14-head-row">
+      <button type="button" className="v14-pill" onClick={() => setMenu(true)}><Icon name="layout" size={15} />菜单</button>
+      <div className="v14-head-actions" role="group" aria-label="记录视图与设置">
+        {permitted && <RecordRange kind={tab ? '充电' : '行程'} period={period} select={m.setRecordPeriod} />}
+        {permitted && !recent && <button type="button" className="v14-iconbtn" aria-label={tab ? '充电显示' : '行程显示'}
+          title={tripViews.find(([key]) => key === tripView)?.[1]} onClick={cycleTripView}><Icon name="layout" size={16} /></button>}
+        <Link className="v14-pill blue" to="/energy"><Icon name="chart" size={15} />统计</Link>
+      </div>
+    </div>
+    <h1 className="v14-title">{permitted ? (tab ? '充电' : '行程') : '记录'}</h1>
+    {permitted && <div className="v14-segwrap"><SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /></div>}
+  </header>
     {selectedTrip && <Sheet title="删除行程" dismissOnBackdrop={false} close={() => { if (!deleting) setPendingDelete(undefined); }}>
       <p>{stamp(selectedTrip.startedAt)} · {liveReading(selectedTrip.distanceKm, 'km')}</p>
       <p className="muted">仅从本机的行程列表和导出中移除。Home Assistant 上的行程和轨迹会保留。</p>
@@ -301,7 +307,17 @@ export function RecordsPage() {
       <SheetButtons cancel={() => { if (!deleting) setPendingDelete(undefined); }} action={() => void confirmDelete()}
         label={deleting ? '正在删除…' : '确认删除'} disabled={deleting} danger />
     </Sheet>}
-    <div className="page records-page" {...(permitted ? swipe : {})}>
+    {menu && <Sheet title="行程" close={() => setMenu(false)} showClose className="v14-menu-sheet">
+      <div className="v14-menu">
+        <div className="v14-menu-row"><span><b>隐藏详细地址</b><small>出发地和目的地只显示「已隐藏详细地址」</small></span>
+          <Switch checked={hideAddress} label="隐藏详细地址" action={() => setHideAddress(!hideAddress)} /></div>
+        <div className="v14-menu-row"><span><b>紧凑模式</b><small>行程卡片只保留里程、能耗与预估续航达成率</small></span>
+          <Switch checked={compactTrips} label="紧凑模式" action={() => setCompactTrips(!compactTrips)} /></div>
+        <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}>
+          <span><b>记录与数据源</b><small>行程合并、记录来源、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
+      </div>
+    </Sheet>}
+    <div className="page v14-page records-page" {...(permitted ? swipe : {})}>
     {!permitted ? <MileageNotice /> : <>
       {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
       {m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
@@ -340,8 +356,11 @@ export function RecordsPage() {
             <RecordDays key={JSON.stringify([m.tripScope, period])} rows={trips} unit="段" byMonth={period === 'all'} grid={tripView === 'cards'}
               preview={tripView === 'thumbnail' ? group => ({ map: <TripThumbnail trips={group} mapStyle={mapStyle} daily />,
                 totals: <TripDayTotals trips={group} /> }) : undefined}
-              render={trip => <TripListLink key={trip.id} trip={trip} view={tripView} mapStyle={mapStyle}
-                onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />} />
+              render={trip => tripView === 'cards'
+                ? <TripCard key={trip.id} trip={trip} hideAddress={hideAddress} compact={compactTrips}
+                    onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />
+                : <TripListLink key={trip.id} trip={trip} view={tripView} mapStyle={mapStyle}
+                    onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />} />
           </> : <>
             <ManualTripCard charging metrics={showChargeInRecorder ? chargeMetrics : undefined} />
             {activeCharge && !showChargeInRecorder && <RecordingCard title="正在记录充电" metrics={chargeMetrics} />}
@@ -446,7 +465,7 @@ function RecordDays<T extends { startedAt: number }>({ rows, unit, render, byMon
   const today = localDay(Date.now());
   const orderedDays = [...days].sort(([a], [b]) => b.localeCompare(a));
   function renderDay([day, group]: [string, T[]]) {
-    const dateLabel = day === today ? '今天' : day;
+    const dateLabel = grid ? day : day === today ? '今天' : day;
     const renderItems = () => grid ? <div className="trip-grid">{group.map(render)}</div> : group.map(render);
     if (!collapsibleDays) return <section key={day} className="record-day">
       <h3 className="trip-day charge-date"><time dateTime={day}>{dateLabel}</time><span>{group.length} {unit}</span></h3>
