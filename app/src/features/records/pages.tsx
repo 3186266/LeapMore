@@ -309,8 +309,8 @@ export function RecordsPage() {
     </Sheet>}
     {menu && <Sheet title="行程" close={() => setMenu(false)} showClose className="v14-menu-sheet">
       <div className="v14-menu">
-        <div className="v14-menu-row"><span><b>隐藏详细地址</b><small>出发地和目的地只显示「已隐藏详细地址」</small></span>
-          <Switch checked={hideAddress} label="隐藏详细地址" action={() => setHideAddress(!hideAddress)} /></div>
+        <div className="v14-menu-row"><span><b>{hideAddress ? '显示详细地址' : '隐藏详细地址'}</b><small>出发地和目的地只显示「地址已隐藏」</small></span>
+          <Switch checked={hideAddress} label={hideAddress ? '显示详细地址' : '隐藏详细地址'} action={() => setHideAddress(!hideAddress)} /></div>
         <div className="v14-menu-row"><span><b>紧凑模式</b><small>行程卡片只保留里程、能耗与预估续航达成率</small></span>
           <Switch checked={compactTrips} label="紧凑模式" action={() => setCompactTrips(!compactTrips)} /></div>
         <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}>
@@ -613,10 +613,11 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     { label: '距起点', value: value(selected?.distanceKm, 2) + ' km' },
     { label: '定位', value: selectedPosition.lat.toFixed(5) + ', ' + selectedPosition.lon.toFixed(5) },
   ] : [{ label: '定位', value: '暂无定位' }] : undefined;
-  const first = route[0], last = route.at(-1);
+  const first = route[0] ?? (trip?.startPoint && trip.startPoint.coordinate !== 'unknown' ? mapPoint(trip.startPoint) : undefined);
+  const last = route.at(-1) ?? (trip?.endPoint && trip.endPoint.coordinate !== 'unknown' ? mapPoint(trip.endPoint) : undefined);
   const firstAddress = useAmapAddress(first, showRoute && !m.simulated).data;
   const lastAddress = useAmapAddress(active || trip?.endedAt === null ? undefined : last, showRoute && !m.simulated).data;
-  const routePending = !first && (loading || track.isFetching || dfPoints.isFetching || !!haId && m.ha.identifying);
+  const routePending = !route.length && (loading || track.isFetching || dfPoints.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
   const liveTrip = trip?.source === 'live';
   const routeDetails = <>

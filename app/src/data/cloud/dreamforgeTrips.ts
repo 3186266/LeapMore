@@ -40,6 +40,17 @@ export function routeOf(points: DreamforgeTripPoint[]): Point[] {
     }));
 }
 
+/** 列表接口不返回轨迹点，但每段行程摘要自带起点/终点坐标。 */
+export function endpointsOf(trip: DreamforgeTrip): { start: Point | null; end: Point | null } {
+  const raw = coordinate(trip.coordinateSystem);
+  // 与 routeOf 一致：历史数据可能缺少坐标系字段，按车端上报的 gcj02 处理。
+  const system = raw === 'unknown' ? 'gcj02' : raw;
+  const start = pointOf(trip.startLat, trip.startLon, trip.startedAt, system);
+  const endAt = trip.endedAt ?? (trip.durationMin ? trip.startedAt + trip.durationMin * 60_000 : trip.startedAt);
+  const end = pointOf(trip.endLat, trip.endLon, endAt, system);
+  return { start, end };
+}
+
 export function speedsOf(points: DreamforgeTripPoint[]) {
   return points
     .filter(point => point.at > 0 && point.speedKmh !== null)
@@ -158,9 +169,12 @@ export function tripOf(trip: DreamforgeTrip, points: DreamforgeTripPoint[]): Tri
   const withRoute = route.length > 1
     ? { ...summary, distanceKm: summary.distanceKm ?? null }
     : summary;
+  const endpoints = endpointsOf(trip);
   return {
     ...withRoute,
     route,
+    startPoint: route[0] ?? endpoints.start,
+    endPoint: route[route.length - 1] ?? endpoints.end,
     speeds: speedsOf(points),
     gap: route.some(point => point.gapBefore),
     socStart: trip.startSoc,

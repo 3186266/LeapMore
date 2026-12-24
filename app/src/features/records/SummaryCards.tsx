@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { Icon } from '../../ui/Icon';
 import { clock, stamp, value } from '../../ui/components';
 import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress } from '../vehicle/amapServices';
 import { tripSampleMetrics } from '../../data/tripSampleMetrics';
-import type { Charge, Trip } from '../../data/ha/measurements';
+import type { Charge, Point, Trip } from '../../data/ha/measurements';
+import { routeOf } from '../../data/cloud/dreamforgeTrips';
 
 /** 最近一次充电结束后累计行驶的里程；没有充电记录时返回 null。 */
 export function tripDistanceSinceCharge(trips: Trip[], charges: Charge[]): number | null {
@@ -68,22 +70,46 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete 
     hold.current = null;
   }
   useEffect(() => cancelHold, []);
-  const first = trip.route?.[0];
-  const last = trip.route?.at(-1);
+  const storedRoute = trip.route ?? [];
+  const dfTripId = trip.id.startsWith('df-') ? trip.id.slice(3) : '';
   const showAddress = m.canSee('location') && !hideAddress;
+  // 云端行程列表接口不返回轨迹点；摘要没带起终点坐标时，按需拉一次轨迹点（与详情页共用同一缓存）。
+  const hasEndpoints = storedRoute.length > 0 || (!!trip.startPoint && (!!trip.endPoint || trip.endedAt == null));
+  const cloudPoints = useQuery({
+    queryKey: ['dreamforge', 'points', dfTripId],
+    enabled: !!dfTripId && seen && showAddress && !hasEndpoints && !!m.dreamforge.client,
+    networkMode: 'always', retry: 1, staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const vehicleId = await m.dreamforge.vehicleId();
+      return (await m.dreamforge.client!.allTripPoints(vehicleId, dfTripId)).points;
+    },
+  });
+  const cloudRoute = cloudPoints.data?.length ? routeOf(cloudPoints.data) : [];
+  const first = storedRoute[0] ?? (trip.startPoint ?? cloudRoute[0]);
+  const last = storedRoute.at(-1) ?? (trip.endPoint ?? cloudRoute.at(-1));
   const firstPoint = first && first.coordinate !== 'unknown' ? mapPoint(first) : null;
   const lastPoint = last && last.coordinate !== 'unknown' ? mapPoint(last) : null;
-  const originAddress = useAmapAddress(firstPoint, showAddress && seen && !m.simulated).data;
-  const destAddress = useAmapAddress(trip.endedAt == null ? null : lastPoint, showAddress && seen && !m.simulated).data;
+  const origin = useAmapAddress(firstPoint, showAddress && seen && !m.simulated);
+  const dest = useAmapAddress(lastPoint, showAddress && seen && !m.simulated);
+  const pointsPending = showAddress && !!dfTripId && !hasEndpoints && !cloudPoints.data && (cloudPoints.isLoading || cloudPoints.isFetching);
+  function legText(label: '出发地' | '目的地', point: Point | null, address: string | undefined, loading: boolean) {
+    const pending = label === '出发地' ? '出发地待解析' : '目的地待解析';
+    const resolving = label === '出发地' ? '正在解析出发地' : '正在解析目的地';
+    if (hideAddress) return point ? '地址已隐藏' : pending;
+    if (!point) return pointsPending ? resolving : pending;
+    if (!seen) return pending;
+    if (loading) return resolving;
+    return address || '已获取坐标，暂未解析出详细地址';
+  }
   const { highestSpeed, achievement } = tripSampleMetrics(trip, trip.speeds ?? []);
   const socUsed = trip.socStart != null && trip.socEnd != null ? Math.max(0, trip.socStart - trip.socEnd) : null;
   const rangeUsed = trip.rangeStartKm != null && trip.rangeEndKm != null && trip.rangeComparable !== false
     ? Math.max(0, trip.rangeStartKm - trip.rangeEndKm) : null;
   const start = new Date(trip.startedAt);
-  const originText = hideAddress ? (firstPoint ? '已隐藏详细地址' : '暂无定位')
-    : firstPoint ? (originAddress || `${firstPoint.lat.toFixed(4)}, ${firstPoint.lon.toFixed(4)}`) : '暂无定位';
-  const destText = hideAddress ? (lastPoint ? '已隐藏详细地址' : '暂无定位')
-    : lastPoint ? (destAddress || `${lastPoint.lat.toFixed(4)}, ${lastPoint.lon.toFixed(4)}`) : '暂无定位';
+  const activeTrip = trip.endedAt == null;
+  const originText = legText('出发地', firstPoint, origin.data, origin.loading);
+  const destText = activeTrip && !lastPoint ? (hideAddress ? '地址已隐藏' : '行程进行中')
+    : legText('目的地', lastPoint, dest.data, dest.loading);
   const dateLabel = (start.getMonth() + 1) + '月' + start.getDate() + '日';
   return <Link ref={ref} className={'v14-tripcard' + (compact ? ' v14-tripcard-compact' : '')}
     to={'/trips/' + encodeURIComponent(trip.id)} draggable={false} data-deletable={onDelete ? true : undefined}
@@ -116,7 +142,7 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete 
       <div className="v14-tc-title"><b>行程记录</b>
         <small>{dateLabel} {clock(trip.startedAt)} - {trip.endedAt == null ? '进行中' : clock(trip.endedAt)}</small></div>
       <div className="v14-tc-pills">
-        <span className={'v14-chip blue' + (trip.complete ? '' : ' warn')}><Icon name={trip.complete ? 'check' : 'alert'} size={12} />{trip.complete ? '已完成' : '片段'}</span>
+        <span className={'v14-chip blue' + (!activeTrip && !trip.complete ? ' warn' : '')}><Icon name={trip.complete || activeTrip ? 'check' : 'alert'} size={12} />{activeTrip ? '进行中' : trip.complete ? '已完成' : '片段'}</span>
         <span className="v14-chip blue"><Icon name="clock" size={12} />{value(trip.durationMin)}分钟</span>
       </div>
     </div>
@@ -152,7 +178,7 @@ export function ChargeRecordCard({ charge }: { charge?: Charge }) {
   const m = useModelContext();
   const [ref, seen] = useSeen<HTMLDivElement>();
   const point = charge?.position && charge.position.coordinate !== 'unknown' ? mapPoint(charge.position) : null;
-  const address = useAmapAddress(point, !!charge && seen && m.canSee('location') && !m.simulated).data;
+  const location = useAmapAddress(point, !!charge && seen && m.canSee('location') && !m.simulated);
   const since = tripDistanceSinceCharge(m.records.trips, m.records.charges);
   if (!charge) return <section className="v14-card v14-charge-record" ref={ref}>
     <div className="v14-card-title"><span className="v14-card-title-txt"><Icon name="plug" size={16} />充电记录</span></div>
@@ -160,7 +186,8 @@ export function ChargeRecordCard({ charge }: { charge?: Charge }) {
   </section>;
   const minutes = charge.endedAt != null ? (charge.endedAt - charge.startedAt) / 60_000 : null;
   const active = charge.active || charge.endedAt == null;
-  const place = point ? (address || `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`) : '暂无定位';
+  const place = point ? (!seen ? '充电地点待解析' : location.loading ? '正在解析地点' : location.data || '已获取坐标，暂未解析出详细地址')
+    : '充电位置待同步';
   return <section className="v14-card v14-charge-record" ref={ref} aria-label="充电记录">
     <div className="v14-tc-head">
       <div className="v14-tc-title"><b>充电记录</b></div>
