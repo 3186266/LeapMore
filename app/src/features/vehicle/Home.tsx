@@ -47,7 +47,7 @@ function Entry({ icon, title, to, action, alert, scheduled }: { icon: IconName; 
     <button className="card entry" data-pressure-alert={alert || undefined} aria-description={alert ? '胎压异常' : undefined} onClick={action}>{body}</button>;
 }
 
-/** 车身与胎压：四轮胎压 + 门/窗/尾箱/遮阳帘状态，俯视车图居中。 */
+/** 车身与胎压：四轮胎压 + 门/窗/尾箱状态，按参考图排布（左列左前/左后，右列右前/右后）。 */
 function BodyTiresCard({ openTires, openWindows }: { openTires: () => void; openWindows: () => void }) {
   const m = useModelContext();
   const c = useVehicleControls();
@@ -57,14 +57,27 @@ function BodyTiresCard({ openTires, openWindows }: { openTires: () => void; open
   const known = [...doors, ...windows].filter(x => x != null);
   const anyOpen = known.some(Boolean) || v.trunkOpen === true || v.sunshadeOpen === true;
   const windowOpen = windows.length ? windows.some(Boolean) : v.windowOpen === true;
-  const tireCells = [0, 1, 2, 3];
+  const names = ['左前', '右前', '左后', '右后'];
   function tireCell(i: number) {
     const door = doors[i], win = windows[i];
-    return <button type="button" key={i} className={'v14-tire' + (m.tireAlerts[i] ? ' alert' : '')} onClick={openTires}
-      aria-label={['左前', '右前', '左后', '右后'][i] + '胎压 ' + value(v.tires[i]) + ' kPa'}>
-      <span className="v14-tire-top"><b className="num">{value(v.tires[i])}</b><small>kPa</small></span>
-      <span className="v14-tire-state"><i data-state={door === false ? 'closed' : door === true ? 'open' : 'unknown'} />{door === false ? '门关' : door === true ? '门开' : '门—'}
-        <i data-state={win === false ? 'closed' : win === true ? 'open' : 'unknown'} />{win === false ? '窗关' : win === true ? '窗开' : '窗—'}</span>
+    const side = i === 0 || i === 2 ? 'left' : 'right';
+    // 部分车型（如 T03）不上报单门状态信号：车辆已上锁时按车门已关展示，未锁仍显示「门—」。
+    const doorClosed = door === false || (door == null && v.locked === true);
+    const doorState = door === true ? 'open' : doorClosed ? 'closed' : 'unknown';
+    const winState = win === false ? 'closed' : win === true ? 'open' : 'unknown';
+    const doorText = door === true ? '门开' : doorClosed ? '门关' : '门—';
+    const winText = win === false ? '窗关' : win === true ? '窗开' : '窗—';
+    return <button type="button" key={i} className={'v14-tire ' + side + (m.tireAlerts[i] ? ' alert' : '')} onClick={openTires}
+      aria-label={names[i] + '胎压 ' + value(v.tires[i]) + ' kPa，' + doorText + '，' + winText}>
+      <span className="v14-tire-top">
+        {side === 'left' && <small className="v14-tire-pos">{names[i]}</small>}
+        <b className="num">{value(v.tires[i])}</b><small className="v14-tire-unit">kPa</small>
+        {side === 'right' && <small className="v14-tire-pos">{names[i]}</small>}
+      </span>
+      <span className="v14-tire-state">
+        <span className={'v14-mini-pill ' + doorState}><i />{doorText}</span>
+        <span className={'v14-mini-pill ' + winState}><i />{winText}</span>
+      </span>
     </button>;
   }
   return <section className="v14-card v14-seals" aria-label="车身与胎压">
@@ -78,15 +91,31 @@ function BodyTiresCard({ openTires, openWindows }: { openTires: () => void; open
     <div className="v14-seals-grid">
       <div className="v14-tires-left">{tireCell(0)}{tireCell(2)}</div>
       <div className="v14-car-top">
-        <svg viewBox="0 0 100 160" aria-hidden="true" className="v14-car-svg">
-          <rect x="20" y="6" width="60" height="148" rx="26" fill="var(--v14-chip)" stroke="var(--line-strong)" strokeWidth="2" />
-          <path d="M28 44 Q50 30 72 44L67 62H33Z" fill="var(--text2)" opacity=".55" />
-          <path d="M33 112h34l4 22Q50 142 29 133Z" fill="var(--text2)" opacity=".55" />
-          <path d="M50 16l-7 9h14Z" fill="var(--v14-blue)" />
-          {[20, 72].flatMap(x => [34, 118].map(y => <rect key={x + ':' + y} x={x} y={y} width="8" height="24" rx="3" fill="var(--text2)" opacity=".7" />))}
+        <svg viewBox="0 0 84 152" aria-hidden="true" className="v14-car-svg">
+          <defs>
+            <linearGradient id="v14CarBody" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stopColor="#b9bec7" /><stop offset=".34" stopColor="#eef0f3" /><stop offset=".68" stopColor="#d3d6dc" /><stop offset="1" stopColor="#a9aeb8" />
+            </linearGradient>
+            <linearGradient id="v14CarGlass" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#2a3038" /><stop offset="1" stopColor="#10141a" />
+            </linearGradient>
+          </defs>
+          <path d="M12 50c-6-2-8 2-8 5s3 6 8 5Z" fill="#333942" />
+          <path d="M72 50c6-2 8 2 8 5s-3 6-8 5Z" fill="#333942" />
+          {[[10, 30], [68, 30], [10, 108], [68, 108]].map(([x, y]) => <rect key={x + ':' + y} x={x} y={y} width="6" height="20" rx="3" fill="#23272e" />)}
+          <rect x="14" y="5" width="56" height="142" rx="24" fill="url(#v14CarBody)" stroke="#9aa0aa" strokeWidth="1" />
+          <path d="M18 22q6-6 14-6h20q8 0 14 6l-4 8H22Z" fill="#d9dce1" opacity=".7" />
+          <path d="M24 40q18-11 36 0l-4 15H28Z" fill="url(#v14CarGlass)" />
+          <rect x="27" y="60" width="30" height="38" rx="7" fill="url(#v14CarGlass)" />
+          <path d="M28 103h28l4 16q-18 9-36 0Z" fill="url(#v14CarGlass)" />
+          <rect x="16" y="123" width="11" height="7" rx="2.5" fill="#cf3a34" />
+          <rect x="57" y="123" width="11" height="7" rx="2.5" fill="#cf3a34" />
+          <path d="M20 133h44" stroke="#9aa0aa" strokeWidth="1.2" strokeLinecap="round" opacity=".8" />
+          <path d="M23 10q3-3 7-3h24q4 0 7 3l-4 4H27Z" fill="#e4e6ea" opacity=".8" />
         </svg>
-        <button type="button" className="v14-trunk" onClick={() => c.toggleTrunk} disabled={!!c.reason('lock')}>
-          <i data-open={v.trunkOpen === true || undefined} />尾箱 {v.trunkOpen === null || v.trunkOpen === undefined ? '—' : v.trunkOpen ? '开启' : '关闭'}
+        <button type="button" className="v14-trunk" onClick={c.toggleTrunk} disabled={!!c.reason('lock')}
+          aria-label={'尾箱 ' + (v.trunkOpen === null || v.trunkOpen === undefined ? '未知' : v.trunkOpen ? '开启' : '关闭')}>
+          <i data-open={v.trunkOpen === true || undefined} /><span>尾箱</span><b>{v.trunkOpen === null || v.trunkOpen === undefined ? '—' : v.trunkOpen ? '开启' : '关闭'}</b>
         </button>
       </div>
       <div className="v14-tires-right">{tireCell(1)}{tireCell(3)}</div>
@@ -161,8 +190,14 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
       <div className="v14-range-updated">{updatedAt ? '更新时间 ' + updatedAt : model.scenario === 'offline' ? '暂未读取到车况' : '等待车况更新'}</div>
       <div className="v14-range-body">
         <div className="v14-range-left">
-          <div className="v14-range-value num">{value(v.range)}<i>km</i></div>
-          <div className="v14-range-sub">预估续航 <b className="num">{value(v.soc)}{v.soc !== null && '%'}</b></div>
+          <div className="v14-range-head">
+            <span className="v14-range-value num">{value(v.range)}</span>
+            <span className="v14-range-meta">
+              <i>km</i>
+              <span>预估续航</span>
+              <b className="v14-range-pct num">{value(v.soc)}{v.soc !== null && '%'}</b>
+            </span>
+          </div>
           <div className="v14-range-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={v.soc ?? undefined} aria-label="电量">
             <b style={{ width: Math.min(100, Math.max(0, v.soc ?? 0)) + '%' }} /></div>
           {reev && <div className="v14-fuel"><Icon name="fuel" size={13} />油量 {value(v.fuel)}% · 续航 {value(v.fuelRange)} km</div>}

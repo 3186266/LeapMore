@@ -10,6 +10,11 @@ html[data-theme="light"] {
   --v14-glass: rgba(255, 255, 255, .78);
   --v14-edge: rgba(20, 35, 50, .05);
   --v14-card-shadow: 0 8px 24px rgba(28, 46, 68, .06);
+  --v14-pill: #f5f6fb;
+  --v14-tire-bg: #eceef7;
+  --v14-quick-bg: #e8ebf4;
+  --v14-status-bg: rgba(255, 255, 255, .74);
+  --v14-chip-bg: rgba(255, 255, 255, .92);
 }
 html[data-theme="dark"] {
   --v14-blue: #7ea2ff;
@@ -20,6 +25,11 @@ html[data-theme="dark"] {
   --v14-glass: rgba(34, 40, 48, .82);
   --v14-edge: rgba(255, 255, 255, .07);
   --v14-card-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  --v14-pill: #262c35;
+  --v14-tire-bg: #232931;
+  --v14-quick-bg: #232931;
+  --v14-status-bg: rgba(255, 255, 255, .07);
+  --v14-chip-bg: rgba(255, 255, 255, .06);
 }
 
 /* ============ 底栏：白色大胶囊 + 选中淡蓝药丸 ============ */
@@ -133,31 +143,33 @@ html[data-theme="dark"] .v14-chip.warn { background: rgba(240, 165, 60, .18); co
 .v14-welcome button { border: 0; padding: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: default; }
 .v14-welcome-input { width: 100%; border: 0; border-bottom: 2px solid var(--v14-blue); background: transparent; color: var(--text); font: inherit; font-size: 26px; font-weight: 800; outline: none; }
 .v14-range { padding: 10px 14px 12px; }
-.v14-range-updated { text-align: right; font-size: 11px; color: var(--text2); }
-.v14-range-body { position: relative; display: flex; align-items: center; gap: 8px; min-height: 100px; }
-.v14-range-left { flex: 1; min-width: 0; position: relative; z-index: 2; }
-.v14-range-value { font-size: 40px; font-weight: 700; line-height: 1; letter-spacing: -1.5px; color: var(--text); }
-.v14-range-value i { font-style: normal; font-size: 15px; font-weight: 500; letter-spacing: 0; margin-left: 4px; color: var(--text2); }
-.v14-range-sub { margin-top: 6px; font-size: 12px; color: var(--text2); }
-.v14-range-sub b { color: var(--v14-green); font-weight: 700; margin-left: 4px; }
-.v14-range-bar { width: 112px; height: 6px; margin-top: 8px; border-radius: 3px; background: var(--v14-chip); overflow: hidden; }
+.v14-range-updated { position: relative; z-index: 3; text-align: right; font-size: 11px; color: var(--text2); }
+.v14-range-body { position: relative; display: flex; align-items: flex-start; min-height: 118px; }
+.v14-range-left { position: relative; z-index: 2; flex: 1; min-width: 0; max-width: 56%; padding-top: 4px; }
+.v14-range-head { display: flex; align-items: flex-start; gap: 7px; }
+.v14-range-value { font-size: 44px; font-weight: 750; line-height: .86; letter-spacing: -1.5px; color: var(--text); }
+.v14-range-meta { display: flex; flex-direction: column; gap: 1px; padding-top: 1px; }
+.v14-range-meta i { font-style: normal; font-size: 11.5px; line-height: 1.2; color: var(--text2); }
+.v14-range-meta span { font-size: 11.5px; line-height: 1.25; color: var(--text2); white-space: nowrap; }
+.v14-range-pct { font-size: 12.5px; font-weight: 700; line-height: 1.25; color: var(--v14-green); }
+.v14-range-bar { width: 104px; height: 6px; margin-top: 10px; border-radius: 3px; background: var(--v14-chip); overflow: hidden; }
 .v14-range-bar b { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #4cc07a, #2f9e55); transition: width .4s ease; }
 .v14-fuel { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 11px; color: var(--text2); }
-.v14-home .v14-car-slot { position: absolute; right: -6px; top: -4px; width: 56%; height: 108px; inset: auto; }
-.v14-car-img { position: absolute; right: 0; top: 0; width: 56%; height: 100px; object-fit: contain; z-index: 3; pointer-events: none; filter: drop-shadow(0 10px 14px rgba(30, 50, 70, .16)); }
+.v14-home .v14-car-slot { position: absolute; right: -2px; top: -2px; left: auto; bottom: auto; width: 46%; height: 118px; }
+.v14-car-img { position: absolute; right: 0; top: -2px; width: 46%; height: 118px; object-fit: contain; object-position: right center; z-index: 3; pointer-events: none; filter: drop-shadow(0 10px 14px rgba(30, 50, 70, .16)); }
 .v14-home .hero-actions.v14-quick { position: static; display: flex; gap: 4px; margin-top: 6px; left: auto; right: auto; bottom: auto; }
-.v14-home .v14-quick .act { gap: 6px; }
+.v14-home .v14-quick .act { display: flex; flex-direction: column; align-items: center; flex: 1; gap: 7px; padding: 0; background: none; }
 .v14-home .v14-quick .act .circ {
-  width: 52px; height: 52px; background: var(--v14-chip); color: var(--text); box-shadow: none;
+  width: 54px; height: 54px; background: var(--v14-quick-bg); color: var(--text); box-shadow: none;
   backdrop-filter: none; border: 0;
 }
-.v14-home .v14-quick .act .circ svg { width: 22px; height: 22px; }
-.v14-home .v14-quick .act .act-label, .v14-home .v14-quick .act span { font-size: 11.5px; color: var(--text2); font-weight: 500; }
+.v14-home .v14-quick .act .circ svg { width: 23px; height: 23px; }
+.v14-home .v14-quick .act .act-label, .v14-home .v14-quick .act span { font-size: 12px; color: var(--text); font-weight: 600; }
 .v14-home .v14-quick .act[data-open] .circ { background: var(--v14-blue-soft); color: var(--v14-blue); }
 .v14-home .v14-quick .act .act-label::after { display: none; }
-.v14-dots { display: flex; justify-content: center; align-items: center; gap: 4px; margin-top: 8px; }
-.v14-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); }
-.v14-dots i.on { width: 14px; border-radius: 3px; background: var(--v14-blue); }
+.v14-dots { display: flex; justify-content: center; align-items: center; gap: 5px; margin-top: 10px; }
+.v14-dots i { width: 5px; height: 5px; border-radius: 50%; background: #c9ced8; }
+.v14-dots i.on { width: 16px; border-radius: 3px; background: var(--v14-blue); }
 .v14-duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 14px 8px; }
 .v14-duo > div { padding: 0 10px; min-width: 0; }
 .v14-duo > div + div { border-left: 1px solid var(--line); }
@@ -202,27 +214,48 @@ html[data-theme="dark"] .v14-chip.warn { background: rgba(240, 165, 60, .18); co
 .v14-cl-body .fan-btn { width: 32px; height: 32px; }
 .v14-cl-foot { font-size: 11px; color: var(--text2); margin-top: 6px; }
 .v14-cl-foot b { font-weight: 600; color: var(--text); margin-left: 3px; }
-.v14-seals-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.v14-seals-head b { font-size: 15px; font-weight: 650; color: var(--text); }
+.v14-seals { padding: 14px 12px 12px; }
+.v14-seals-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.v14-seals-head b { font-size: 16px; font-weight: 700; color: var(--text); }
 .v14-seals-chips { display: flex; gap: 6px; }
-.v14-seals-grid { display: grid; grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 12px; }
+.v14-seals-chips .v14-chip {
+  height: 26px; padding: 0 10px; background: var(--v14-chip-bg); color: var(--text);
+  font-size: 11.5px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--v14-edge);
+}
+.v14-seals-chips .v14-chip i { width: 6px; height: 6px; background: var(--v14-green); }
+.v14-seals-chips .v14-chip.warn { background: #fdf4e8; color: #b9700a; }
+.v14-seals-chips .v14-chip.warn i { background: #e8972a; }
+html[data-theme="dark"] .v14-seals-chips .v14-chip.warn { background: rgba(240, 165, 60, .16); }
+.v14-seals-grid { display: grid; grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr); gap: 6px; align-items: center; margin-top: 10px; }
 .v14-tires-left, .v14-tires-right { display: grid; gap: 8px; }
 .v14-tire {
-  display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border: 0; border-radius: 15px;
-  background: var(--v14-chip); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; gap: 7px; padding: 10px 9px; border: 0; border-radius: 16px;
+  background: var(--v14-tire-bg); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--v14-edge);
 }
 .v14-tire.alert { box-shadow: inset 0 0 0 1px var(--error); }
-.v14-tire-top { display: flex; align-items: baseline; gap: 3px; }
-.v14-tire-top b { font-size: 19px; font-weight: 700; }
-.v14-tire-top small { font-size: 10px; color: var(--text2); }
-.v14-tire-state { display: flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--text2); white-space: nowrap; }
-.v14-tire-state i { width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); }
-.v14-tire-state i[data-state="closed"] { background: var(--v14-green); }
-.v14-tire-state i[data-state="open"] { background: #e8972a; }
-.v14-car-top { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.v14-car-svg { width: 62px; height: 96px; }
-.v14-trunk { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--text2); font: inherit; font-size: 10.5px; cursor: pointer; }
-.v14-trunk i { width: 5px; height: 5px; border-radius: 50%; background: var(--v14-green); }
+.v14-tire-top { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+.v14-tire.right .v14-tire-top { justify-content: flex-end; }
+.v14-tire-pos { font-size: 11.5px; font-weight: 500; color: var(--text2); }
+.v14-tire-top b { font-size: 20px; font-weight: 750; line-height: 1; letter-spacing: -.3px; }
+.v14-tire-unit { font-size: 10px; color: var(--text2); }
+.v14-tire-state { display: flex; align-items: center; gap: 4px; }
+.v14-mini-pill {
+  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: 999px;
+  background: var(--v14-status-bg); color: var(--text); font-size: 10.5px; font-weight: 500; white-space: nowrap;
+}
+.v14-mini-pill i { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--text2); opacity: .55; }
+.v14-mini-pill.closed i { background: var(--v14-green); opacity: 1; }
+.v14-mini-pill.open i { background: #e8972a; opacity: 1; }
+.v14-mini-pill.open { color: #b9700a; }
+.v14-car-top { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.v14-car-svg { display: block; width: 72px; height: auto; filter: drop-shadow(0 5px 8px rgba(30, 42, 62, .18)); }
+.v14-trunk {
+  display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border: 0; border-radius: 999px;
+  background: var(--v14-status-bg); color: var(--text2); font: inherit; font-size: 10.5px; white-space: nowrap; cursor: pointer;
+}
+.v14-trunk b { font-weight: 600; color: var(--text); }
+.v14-trunk i { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--v14-green); }
 .v14-trunk i[data-open] { background: #e8972a; }
 .v14-entries { margin-top: 2px; }
 .v14-entries .entry { min-height: 0; flex-direction: column; gap: 6px; padding: 4px; background: transparent; border: 0; box-shadow: none; }
@@ -425,9 +458,19 @@ html[data-theme="dark"] .v14-icon.gray { color: #a9b3bd; }
   .v14-refresh[aria-busy="true"] svg { animation: none; }
   .v14-tripcard { transition: none; }
 }
+@media (max-width: 360px) {
+  .v14-seals { padding: 12px 9px 10px; }
+  .v14-seals-grid { grid-template-columns: minmax(0, 1fr) 68px minmax(0, 1fr); gap: 4px; }
+  .v14-tire { padding: 9px 7px; gap: 6px; }
+  .v14-tire-top b { font-size: 18px; }
+  .v14-tire-pos { font-size: 10.5px; }
+  .v14-mini-pill { padding: 0 4px; font-size: 10px; height: 19px; }
+  .v14-car-svg { width: 60px; }
+  .v14-range-value { font-size: 40px; }
+}
 @media (max-width: 340px) {
   .v14-welcome { font-size: 24px; }
-  .v14-range-value { font-size: 34px; }
+  .v14-range-value { font-size: 36px; }
   .v14-tc-small { gap: 6px; }
   .v14-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

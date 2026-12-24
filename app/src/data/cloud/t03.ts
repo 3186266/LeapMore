@@ -4,6 +4,10 @@ const signals = {
   '1204': ['soc'], '100003': ['socPrecise'], '1318': ['totalMileage'], '1319': ['speed'],
   '3260': ['expectedMileage'], '2188': ['liveRemainingRange'], '1010': ['gearStatus'],
   '2': ['longitude'], '3': ['latitude'], '1298': ['driverDoorLockStatus'], '1281': ['bbcmBackDoorStatus'],
+  '1277': ['lbcmDriverDoorStatus', 'driverDoorStatus', 'leftFrontDoorStatus'],
+  '1278': ['rbcmDriverDoorStatus', 'passengerDoorStatus', 'rightFrontDoorStatus'],
+  '1279': ['lbcmLeftRearDoorStatus', 'leftRearDoorStatus'],
+  '1280': ['rbcmRightRearDoorStatus', 'rightRearDoorStatus'],
   '2646': ['leftFrontTirePressure'], '2653': ['rightFrontTirePressure'],
   '2660': ['leftRearTirePressure'], '2667': ['rightRearTirePressure'],
   '644': ['leftFrontWindowPercent'], '645': ['leftRearWindowPercent'],
@@ -16,7 +20,7 @@ const signals = {
   '1178': ['batteryCurrent'], '1182': ['minSingleTemp', 'minBatteryTemp'], '1200': ['chargeRemainTime'], '1149': ['chargeState'],
   '1197': ['dcInputFastCharge'],
 } as const;
-const booleanSignals = new Set(['1298', '1281', '1693', '1694', '1695', '1696', '1938', '1197', '1816', '49', '50']);
+const booleanSignals = new Set(['1298', '1281', '1277', '1278', '1279', '1280', '1693', '1694', '1695', '1696', '1938', '1197', '1816', '49', '50']);
 
 export function normalizeT03(source: Record<string, unknown>) {
   // A named frame can include placeholder numeric fields. Prefer the named schema as a whole.
