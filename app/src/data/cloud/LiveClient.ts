@@ -21,6 +21,7 @@ import type { ChargePlanPatch, RemoteCommand } from './remote';
 import { hasT03Telemetry, normalizeT03, t03Timestamp } from './t03';
 import { allowsPreparationContent, applyPreparationEdit, permitsCommand, readPreparationPlans } from './preparation';
 import { allowsPreheat, preheatCommandId, preparePreheatEdit, readPreheatEntries } from './preheat';
+import { carPictureFromPackage } from './carPicture';
 
 const REGION = 'CN';
 const LANGUAGE = 'zh-CN';
@@ -437,6 +438,7 @@ function mapState(vehicleId: string, vin: string, payload: Record<string, unknow
 
 export class LiveVehicleClient implements VehicleClient {
   private readonly vehiclesById = new Map<string, Vehicle>();
+  private readonly carPictures = new Map<string, { url: string; expires: number }>();
   private readonly standardT03 = new Set<string>();
   private readonly t03Routes = new Map<string, { base: string; form: boolean; expires: number }>();
   private readonly t03ProbeAfter = new Map<string, number>();
@@ -547,12 +549,35 @@ export class LiveVehicleClient implements VehicleClient {
     return vehicle?.carType || diagnosticFamily(vehicle?.model);
   }
 
+  // 小零助手同款 2D 车图：/carpicture/key 只返回资源包 key（分享图字段常为黑色通用图），
+  // 真正与本车颜色一致的 2D 外观图要从 /carpicture/key/package 下载 zip 后按优先级取 PNG。
   async getCarPicture(vehicleId: string): Promise<string | null> {
+    const cached = this.carPictures.get(vehicleId);
+    if (cached && cached.expires > Date.now()) return cached.url;
     const vin = await this.resolveVin(vehicleId);
-    const res = await this.carGet('v3/api/carpicture/key', { vin }, vin, false, undefined, this.pictureCarType(vehicleId));
+    const carType = this.pictureCarType(vehicleId);
+    const res = await this.carGet('v3/api/carpicture/key', { vin }, vin, false, undefined, carType);
+    let key = '';
     for (const payload of [record(res.data), res]) {
-      for (const key of ['shareBindUrl', 'url', 'imageUrl', 'picUrl', 'carPic']) {
-        const value = payload[key];
+      const value = payload.key;
+      if (typeof value === 'string' && value.trim()) { key = value.trim(); break; }
+    }
+    if (key) {
+      try {
+        const params = { vin, key };
+        const headers = await signedHeaders(this.car, this.account, this.deviceId, params, vin, carType);
+        const buffer = await requestBinary(CAR_BASE + '/carownerservice/v3/api/carpicture/key/package?' + new URLSearchParams(params).toString(),
+          { headers, timeoutMs: 60_000 });
+        const picture = await carPictureFromPackage(new Uint8Array(buffer));
+        if (picture) {
+          this.carPictures.set(vehicleId, { url: picture, expires: Date.now() + 12 * 3_600_000 });
+          return picture;
+        }
+      } catch { /* 资源包不可用时退回响应中的图片地址 */ }
+    }
+    for (const payload of [record(res.data), res]) {
+      for (const name of ['url', 'imageUrl', 'picUrl', 'carPic', 'shareBindUrl']) {
+        const value = payload[name];
         if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) return value.trim().replace(/^http:/i, 'https:');
       }
     }

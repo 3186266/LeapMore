@@ -124,7 +124,8 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const factoryPaint = colors.find(row => row.tsp === new URLSearchParams(cloud.data?.params).get('color'));
   const paint = !m.hasCustomPaint && factoryPaint ? factoryPaint : m.paint;
   const fallback = !autoPicture && hasLocalCarAssets && ['C10', 'B10'].includes(modelName) ? asset(modelName === 'B10' ? 'b10.png' : 'c10.png') : '';
-  const officialImage = photo.data?.startsWith('https://') ? photo.data : '';
+  const photoData = photo.data ?? '';
+  const officialImage = /^(https:\/\/|data:image\/|blob:)/.test(photoData) ? photoData : '';
   const marketImage = mode === '2d' ? market?.image : undefined;
   const image = marketImage || officialImage || fallback;
   const scene = background === 'auto' ? m.colorScheme === 'dark' ? 'night' : 'day' : background;

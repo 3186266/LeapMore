@@ -13,6 +13,7 @@ import { useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { useSetting } from '../../data/preferences';
 import { tripDistanceSinceCharge } from '../records/SummaryCards';
+import carTopImage from '../../assets/car-top-silver.webp';
 
 export function Tires({ close }: { close: () => void }) {
   const { current, tireRange, tireAlerts, setTireRange } = useModelContext();
@@ -91,28 +92,7 @@ function BodyTiresCard({ openTires, openWindows }: { openTires: () => void; open
     <div className="v14-seals-grid">
       <div className="v14-tires-left">{tireCell(0)}{tireCell(2)}</div>
       <div className="v14-car-top">
-        <svg viewBox="0 0 84 152" aria-hidden="true" className="v14-car-svg">
-          <defs>
-            <linearGradient id="v14CarBody" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#b9bec7" /><stop offset=".34" stopColor="#eef0f3" /><stop offset=".68" stopColor="#d3d6dc" /><stop offset="1" stopColor="#a9aeb8" />
-            </linearGradient>
-            <linearGradient id="v14CarGlass" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#2a3038" /><stop offset="1" stopColor="#10141a" />
-            </linearGradient>
-          </defs>
-          <path d="M12 50c-6-2-8 2-8 5s3 6 8 5Z" fill="#333942" />
-          <path d="M72 50c6-2 8 2 8 5s-3 6-8 5Z" fill="#333942" />
-          {[[10, 30], [68, 30], [10, 108], [68, 108]].map(([x, y]) => <rect key={x + ':' + y} x={x} y={y} width="6" height="20" rx="3" fill="#23272e" />)}
-          <rect x="14" y="5" width="56" height="142" rx="24" fill="url(#v14CarBody)" stroke="#9aa0aa" strokeWidth="1" />
-          <path d="M18 22q6-6 14-6h20q8 0 14 6l-4 8H22Z" fill="#d9dce1" opacity=".7" />
-          <path d="M24 40q18-11 36 0l-4 15H28Z" fill="url(#v14CarGlass)" />
-          <rect x="27" y="60" width="30" height="38" rx="7" fill="url(#v14CarGlass)" />
-          <path d="M28 103h28l4 16q-18 9-36 0Z" fill="url(#v14CarGlass)" />
-          <rect x="16" y="123" width="11" height="7" rx="2.5" fill="#cf3a34" />
-          <rect x="57" y="123" width="11" height="7" rx="2.5" fill="#cf3a34" />
-          <path d="M20 133h44" stroke="#9aa0aa" strokeWidth="1.2" strokeLinecap="round" opacity=".8" />
-          <path d="M23 10q3-3 7-3h24q4 0 7 3l-4 4H27Z" fill="#e4e6ea" opacity=".8" />
-        </svg>
+        <img className="v14-car-svg" src={carTopImage} alt="车辆俯视图" draggable={false} />
         <button type="button" className="v14-trunk" onClick={c.toggleTrunk} disabled={!!c.reason('lock')}
           aria-label={'尾箱 ' + (v.trunkOpen === null || v.trunkOpen === undefined ? '未知' : v.trunkOpen ? '开启' : '关闭')}>
           <i data-open={v.trunkOpen === true || undefined} /><span>尾箱</span><b>{v.trunkOpen === null || v.trunkOpen === undefined ? '—' : v.trunkOpen ? '开启' : '关闭'}</b>

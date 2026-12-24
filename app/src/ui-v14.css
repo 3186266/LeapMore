@@ -249,7 +249,7 @@ html[data-theme="dark"] .v14-seals-chips .v14-chip.warn { background: rgba(240, 
 .v14-mini-pill.open i { background: #e8972a; opacity: 1; }
 .v14-mini-pill.open { color: #b9700a; }
 .v14-car-top { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.v14-car-svg { display: block; width: 72px; height: auto; filter: drop-shadow(0 5px 8px rgba(30, 42, 62, .18)); }
+.v14-car-svg { display: block; width: 72px; height: auto; object-fit: contain; user-select: none; -webkit-user-drag: none; filter: drop-shadow(0 4px 7px rgba(30, 42, 62, .16)); }
 .v14-trunk {
   display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border: 0; border-radius: 999px;
   background: var(--v14-status-bg); color: var(--text2); font: inherit; font-size: 10.5px; white-space: nowrap; cursor: pointer;
