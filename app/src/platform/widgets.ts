@@ -67,10 +67,23 @@ const plugin = registerPlugin<{
 }>('LeapWidget');
 /** 最近一次写共享快照失败的原因；成功后清空。用来在「我的/设置」里给出可见提示。 */
 let widgetSyncIssue = '';
+/** 最近一次调用桌面卡片插件的结果，导出诊断报告时用来区分「写失败」还是「扩展读不到」。 */
+let widgetSyncState = { attempts: 0, ok: 0, failed: 0, lastAt: '', lastOkAt: '', lastErrorAt: '', lastResult: 'never' };
 export function readWidgetSyncIssue() { return widgetSyncIssue; }
+export function readWidgetSyncState() { return { ...widgetSyncState, issue: widgetSyncIssue }; }
 export function notifyWidgetSync(issue: string) {
   widgetSyncIssue = issue;
   window.dispatchEvent(new Event('leapmore-widget-sync'));
+}
+function recordWidgetSync(ok: boolean, message: string) {
+  const at = new Date().toISOString();
+  widgetSyncState = {
+    ...widgetSyncState, attempts: widgetSyncState.attempts + 1,
+    ok: widgetSyncState.ok + (ok ? 1 : 0), failed: widgetSyncState.failed + (ok ? 0 : 1),
+    lastAt: at, lastResult: ok ? 'ok' : 'rejected', lastOkAt: ok ? at : widgetSyncState.lastOkAt,
+    lastErrorAt: ok ? widgetSyncState.lastErrorAt : at,
+  };
+  if (ok) { if (widgetSyncIssue) notifyWidgetSync(''); } else notifyWidgetSync(message || '写入桌面卡片失败');
 }
 export const widgetBridge = {
   async takeDemo(): Promise<DemoQuickEffect[]> {
@@ -85,13 +98,13 @@ export const widgetBridge = {
   // 桌面快照写不进去时以前是 .catch(() => {}) 静默吞掉：重装后 App Group 不可用/扩展未装，
   // 卡片会一直停在「待同步」而 App 里毫无提示。现在保留错误并广播，让界面能告知原因。
   async update(state: DesktopState) {
-    if (!Capacitor.isPluginAvailable('LeapWidget')) { notifyWidgetSync('未检测到桌面卡片插件'); return; }
+    if (!Capacitor.isPluginAvailable('LeapWidget')) { recordWidgetSync(false, '未检测到桌面卡片插件'); return; }
     try {
       await plugin.update({ summary: state });
-      if (widgetSyncIssue) notifyWidgetSync('');
+      recordWidgetSync(true, '');
     } catch (error) {
       const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
-      notifyWidgetSync(message || '写入桌面卡片失败');
+      recordWidgetSync(false, message || '写入桌面卡片失败');
     }
   },
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
