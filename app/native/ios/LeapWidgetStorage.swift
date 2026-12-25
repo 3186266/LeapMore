@@ -104,13 +104,50 @@ enum LeapWidgetStorage {
     /// 扩展每次读快照后把自身视角的诊断写到这里；主 App 导出诊断报告时一并带出。
     static var readDiagFile: URL? { container?.appendingPathComponent("widget-read-diag.json") }
 
+    /// 直接解析本进程可执行文件里内嵌的签名 entitlements（slot 5 的 XML），
+    /// 看签名里到底有没有 application-groups —— 不用 SecTask 这类私有 API。
+    private static func embeddedEntitlements() -> String {
+        guard let url = Bundle.main.executableURL, let raw = try? Data(contentsOf: url) else { return "unreadable" }
+        let b = [UInt8](raw)
+        func le32(_ o: Int) -> Int { Int(b[o]) | Int(b[o + 1]) << 8 | Int(b[o + 2]) << 16 | Int(b[o + 3]) << 24 }
+        func be32(_ o: Int) -> Int { Int(b[o]) << 24 | Int(b[o + 1]) << 16 | Int(b[o + 2]) << 8 | Int(b[o + 3]) }
+        guard b.count > 32, le32(0) == 0xfeedfacf else { return "bad-macho" }
+        let ncmds = le32(16)
+        var off = 32
+        for _ in 0..<ncmds {
+            guard off + 8 <= b.count else { break }
+            let cmd = le32(off), size = le32(off + 4)
+            if cmd == 0x1d, off + 16 <= b.count {
+                let dataoff = le32(off + 8), datasize = le32(off + 12)
+                guard dataoff + datasize <= b.count, datasize > 12, be32(dataoff) == 0xfade0cc0 else { return "no-superblob" }
+                let count = be32(dataoff + 8)
+                for i in 0..<count {
+                    let e = dataoff + 12 + i * 8
+                    guard e + 8 <= b.count else { break }
+                    let typ = be32(e), so = be32(e + 4)
+                    guard typ == 5 else { continue }
+                    let start = dataoff + so
+                    guard start + 8 <= b.count, be32(start) == 0xfade7171 else { return "bad-ent" }
+                    let len = be32(start + 4)
+                    guard start + len <= b.count, len > 8 else { return "ent-len" }
+                    let xml = Data(b[(start + 8)..<(start + len)])
+                    if let plist = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil) as? [String: Any] {
+                        let groups = (plist["com.apple.security.application-groups"] as? [String]) ?? []
+                        let keychain = (plist["keychain-access-groups"] as? [String]) ?? []
+                        return "groups=[" + groups.joined(separator: ",") + "] keychain=[" + keychain.joined(separator: ",") + "]"
+                    }
+                    return "xml-unparsed"
+                }
+                return "no-ent-slot"
+            }
+            off += size
+        }
+        return "no-code-signature"
+    }
+
     /// 当前进程看到的 App Group 情况（一行 JSON），用于诊断报告定位「哪一端拿不到共享容器」。
     static func diagnose() -> String {
-        var ent = "none"
-        if let task = SecTaskCreateFromSelf(nil),
-           let list = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String] {
-            ent = list.joined(separator: ",")
-        }
+        let ent = embeddedEntitlements()
         let r = resolution
         let fm = FileManager.default
         var info: [String: Any] = [
