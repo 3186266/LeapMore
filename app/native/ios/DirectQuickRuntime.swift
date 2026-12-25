@@ -162,7 +162,7 @@ enum DirectQuickRuntime {
 
     // File coordination serializes extension writes and foreground reads across process boundaries.
     private static func withDemoFile<T>(_ body: (URL) -> T) -> T? {
-        guard let group = LeapWidgetStorage.group, let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+        guard let dir = LeapWidgetStorage.container ?? LeapWidgetStorage.group.flatMap({ FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }) else { return nil }
         var value: T?
         NSFileCoordinator().coordinate(writingItemAt: dir.appendingPathComponent("quick-demo.json"), options: [], error: nil) { value = body($0) }
         return value

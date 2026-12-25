@@ -212,7 +212,7 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts", "diagnose"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let storage = LeapWidgetStorage.defaults
@@ -231,25 +231,34 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("桌面卡片快照无效")
             return
         }
-        // 先走 App Group 的 UserDefaults；重签/巨魔安装偶尔拿不到 suite，
-        // 这时直接把快照落到共享容器目录里（扩展同样按文件路径读取），不然卡片永远停在「待同步」。
+        // 双写：App Group 的 UserDefaults 能用就写，同时一定把快照落到共享容器目录里的文件。
+        // 重签/巨魔安装下常见「主 App 能拿到 suite、扩展的 suite 是 nil」（或反过来），
+        // 只写其中一路就会出现「主 App 写成功、卡片一直待同步」，所以两路都写、扩展两路都读。
+        var channels: [String] = []
         if let storage {
             storage.set(data, forKey: "vehicle-summary")
             storage.set(Date.now, forKey: "vehicle-summary-at")
-        } else if let file = LeapWidgetStorage.summaryFile, let atFile = LeapWidgetStorage.summaryAtFile {
+            channels.append("ud")
+        }
+        if let file = LeapWidgetStorage.summaryFile, let atFile = LeapWidgetStorage.summaryAtFile {
             do {
                 try data.write(to: file, options: .atomic)
                 try String(Date.now.timeIntervalSince1970).write(to: atFile, atomically: true, encoding: .utf8)
+                channels.append("file")
             } catch {
-                call.reject("桌面卡片共享存储不可用")
-                return
+                channels.append("file-fail:" + error.localizedDescription)
             }
-        } else {
-            call.reject("桌面卡片共享存储不可用")
+        }
+        guard !channels.isEmpty, channels.contains(where: { $0 == "ud" || $0 == "file" }) else {
+            call.reject("桌面卡片共享存储不可用（" + LeapWidgetStorage.hint() + "）")
             return
         }
         WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
-        call.resolve()
+        call.resolve(["channels": channels.joined(separator: "+")])
+    }
+
+    @objc func diagnose(_ call: CAPPluginCall) {
+        call.resolve(["detail": LeapWidgetStorage.diagnose()])
     }
 
     @objc func publishQuick(_ call: CAPPluginCall) {

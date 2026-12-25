@@ -64,6 +64,7 @@ const plugin = registerPlugin<{
   addTile(options: { slot: string }): Promise<{ message: string }>;
   openShortcuts(): Promise<void>;
   closeControl(): Promise<void>;
+  diagnose(): Promise<{ detail: string }>;
 }>('LeapWidget');
 /** 最近一次写共享快照失败的原因；成功后清空。用来在「我的/设置」里给出可见提示。 */
 let widgetSyncIssue = '';
@@ -113,6 +114,13 @@ export const widgetBridge = {
     try { await plugin.clear(); } catch { /* 退出登录清卡片失败不影响流程 */ }
   },
   async closeControl() { await plugin.closeControl().catch(() => {}); },
+  /** 原生侧 App Group 自检：容器解析方式、entitlements、扩展最近一次读取视角（导出诊断报告用）。 */
+  async diagnose(): Promise<string> {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) return 'unavailable';
+    try { return (await plugin.diagnose()).detail; } catch (error) {
+      return 'error:' + (error instanceof Error ? error.message : String(error));
+    }
+  },
 };
 
 export function androidWidgetControl(): WidgetControlRequest | null {

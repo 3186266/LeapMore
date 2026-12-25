@@ -71,11 +71,21 @@ private struct Provider: TimelineProvider {
     }
 
     private func read(date: Date) -> VehicleEntry {
+        // 三条读取路径：App Group 的 UserDefaults → 共享容器里的 suite plist 文件 → 共享容器里的 json/txt 文件。
+        // 主 App 现在是双写（suite + 文件），任何一条通都能拿到快照，不再依赖「两边的 suite 都可用」。
         let prefs = LeapWidgetStorage.defaults
-        var value = prefs?.data(forKey: "vehicle-summary").flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } ?? Snapshot()
-        var updated = prefs?.object(forKey: "vehicle-summary-at") as? Date
-        // 主 App 拿不到 App Group 的 UserDefaults suite 时会把快照写到共享容器目录里，
-        // 扩展这边按文件路径兜底读一次，否则卡片永远显示「待同步」。
+        var value = Snapshot()
+        var updated: Date? = nil
+        if let data = prefs?.data(forKey: "vehicle-summary"), let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            value = decoded
+        }
+        updated = prefs?.object(forKey: "vehicle-summary-at") as? Date
+        if updated == nil, let dict = LeapWidgetStorage.directSuite() {
+            if let data = dict["vehicle-summary"] as? Data, let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
+                value = decoded
+            }
+            updated = dict["vehicle-summary-at"] as? Date
+        }
         if updated == nil, let file = LeapWidgetStorage.summaryFile, let data = try? Data(contentsOf: file),
            let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
             value = decoded
@@ -85,6 +95,15 @@ private struct Provider: TimelineProvider {
             } else {
                 updated = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
             }
+        }
+        // 把扩展这一端的读取视角写回共享容器，主 App 导出诊断报告时能直接看到。
+        if let diag = LeapWidgetStorage.readDiagFile {
+            let line = "updated=\(updated != nil);state=\(value.state ?? "-");via=\(LeapWidgetStorage.resolution.via);"
+                + "url=\(LeapWidgetStorage.resolution.containerURLs.joined(separator: ","));"
+                + "scan=\(LeapWidgetStorage.resolution.scanned.count);scanError=\(LeapWidgetStorage.resolution.scanError);"
+                + "summaryExists=\(LeapWidgetStorage.summaryFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false);"
+                + "at=\(Int(date.timeIntervalSince1970))"
+            try? line.write(to: diag, atomically: true, encoding: .utf8)
         }
         return VehicleEntry(date: date, value: value, updated: updated)
     }
