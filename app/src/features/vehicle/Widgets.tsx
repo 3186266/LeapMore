@@ -23,7 +23,8 @@ function useWidgetCarPicture(model: ReturnType<typeof useModelContext>) {
   });
   return typeof query.data === 'string' ? query.data : '';
 }
-/** 官方 2D 车图缩到长边 ≤540 再交给原生写共享容器，控制扩展的解码内存与文件体积。 */
+/** 官方 2D 车图缩到长边 ≤540，并裁掉四周透明留白，再交给原生写共享容器：
+ *  既控制扩展的解码内存与文件体积，也让车图在卡片里更饱满（不裁边时车会显小）。 */
 async function shrinkCarPicture(dataUrl: string): Promise<string> {
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -33,14 +34,43 @@ async function shrinkCarPicture(dataUrl: string): Promise<string> {
       node.src = dataUrl;
     });
     const longest = Math.max(image.naturalWidth, image.naturalHeight);
-    if (longest <= 540) return dataUrl;
-    const scale = 540 / longest;
+    if (!longest) return dataUrl;
+    const scale = Math.min(1, 540 / longest);
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return dataUrl;
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, width, height);
+    try {
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      let minX = width, minY = height, maxX = -1, maxY = -1;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (pixels[(y * width + x) * 4 + 3] > 8) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX > minX && maxY > minY) {
+        const pad = Math.round(Math.max(maxX - minX, maxY - minY) * 0.02) + 1;
+        const sx = Math.max(0, minX - pad), sy = Math.max(0, minY - pad);
+        const sw = Math.min(width - sx, maxX - minX + 1 + pad * 2);
+        const sh = Math.min(height - sy, maxY - minY + 1 + pad * 2);
+        if (sw < width || sh < height) {
+          const trimmed = document.createElement('canvas');
+          trimmed.width = sw;
+          trimmed.height = sh;
+          trimmed.getContext('2d')?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          return trimmed.toDataURL('image/png');
+        }
+      }
+    } catch { /* 读像素失败就沿用未裁剪的图 */ }
     return canvas.toDataURL('image/png');
   } catch { return dataUrl; }
 }
