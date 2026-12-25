@@ -227,12 +227,27 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func update(_ call: CAPPluginCall) {
         guard let summary = call.getObject("summary"),
-              let data = try? JSONSerialization.data(withJSONObject: summary), let storage else {
+              let data = try? JSONSerialization.data(withJSONObject: summary) else {
+            call.reject("桌面卡片快照无效")
+            return
+        }
+        // 先走 App Group 的 UserDefaults；重签/巨魔安装偶尔拿不到 suite，
+        // 这时直接把快照落到共享容器目录里（扩展同样按文件路径读取），不然卡片永远停在「待同步」。
+        if let storage {
+            storage.set(data, forKey: "vehicle-summary")
+            storage.set(Date.now, forKey: "vehicle-summary-at")
+        } else if let file = LeapWidgetStorage.summaryFile, let atFile = LeapWidgetStorage.summaryAtFile {
+            do {
+                try data.write(to: file, options: .atomic)
+                try String(Date.now.timeIntervalSince1970).write(to: atFile, atomically: true, encoding: .utf8)
+            } catch {
+                call.reject("桌面卡片共享存储不可用")
+                return
+            }
+        } else {
             call.reject("桌面卡片共享存储不可用")
             return
         }
-        storage.set(data, forKey: "vehicle-summary")
-        storage.set(Date.now, forKey: "vehicle-summary-at")
         WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
         call.resolve()
     }
@@ -281,6 +296,8 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         _ = DirectQuickRuntime.takeDemo()
         storage?.removeObject(forKey: "vehicle-summary")
         storage?.removeObject(forKey: "vehicle-summary-at")
+        if let file = LeapWidgetStorage.summaryFile { try? FileManager.default.removeItem(at: file) }
+        if let atFile = LeapWidgetStorage.summaryAtFile { try? FileManager.default.removeItem(at: atFile) }
         storage?.removeObject(forKey: "quick-targets")
         storage?.removeObject(forKey: "quick-pending")
         storage?.removeObject(forKey: "quick-review")

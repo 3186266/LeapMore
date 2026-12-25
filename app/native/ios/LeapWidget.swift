@@ -72,8 +72,21 @@ private struct Provider: TimelineProvider {
 
     private func read(date: Date) -> VehicleEntry {
         let prefs = LeapWidgetStorage.defaults
-        let value = prefs?.data(forKey: "vehicle-summary").flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } ?? Snapshot()
-        return VehicleEntry(date: date, value: value, updated: prefs?.object(forKey: "vehicle-summary-at") as? Date)
+        var value = prefs?.data(forKey: "vehicle-summary").flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } ?? Snapshot()
+        var updated = prefs?.object(forKey: "vehicle-summary-at") as? Date
+        // 主 App 拿不到 App Group 的 UserDefaults suite 时会把快照写到共享容器目录里，
+        // 扩展这边按文件路径兜底读一次，否则卡片永远显示「待同步」。
+        if updated == nil, let file = LeapWidgetStorage.summaryFile, let data = try? Data(contentsOf: file),
+           let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            value = decoded
+            if let atFile = LeapWidgetStorage.summaryAtFile, let raw = try? String(contentsOf: atFile, encoding: .utf8),
+               let seconds = TimeInterval(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                updated = Date(timeIntervalSince1970: seconds)
+            } else {
+                updated = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+            }
+        }
+        return VehicleEntry(date: date, value: value, updated: updated)
     }
 }
 
@@ -150,11 +163,11 @@ private struct Card: View {
         .background(active ? selected : tile, in: RoundedRectangle(cornerRadius: 11))
         // 不再用「快照超过 15 分钟」拦住按钮：直控 intent 会在扩展进程里自己拉一帧新车况再下发，
         // 车停了多久跟按钮能不能点无关。之前这个 !entry.stale 会让放置了一晚的卡片整个变成死按钮。
-        if #available(iOSApplicationExtension 17.0, *), permitted != false,
+        if #available(iOSApplicationExtension 17.0, *), (permitted ?? true),
            let target = quickTarget, let direct = directAction(key) {
             // 不打开 App：intent 在扩展进程里跑 quick.js 直连零跑。
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
-        } else if permitted != false,
+        } else if (permitted ?? true),
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }
         } else { label.opacity(0.52) }
@@ -172,10 +185,10 @@ private struct Card: View {
                 .foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity)
-        if #available(iOSApplicationExtension 17.0, *), permitted != false,
+        if #available(iOSApplicationExtension 17.0, *), (permitted ?? true),
            let target = quickTarget, let direct = directAction(key) {
             Button(intent: WidgetVehicleIntent(direct, target)) { label }.buttonStyle(.plain)
-        } else if permitted != false,
+        } else if (permitted ?? true),
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }.buttonStyle(.plain)
         } else { label.opacity(0.5) }

@@ -18,6 +18,7 @@ import { Switch, Sheet, SheetButtons } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
 import { TariffSheet } from '../records/pages';
+import { readWidgetSyncIssue } from '../../platform/widgets';
 
 type Tone = 'violet' | 'blue' | 'green' | 'amber' | 'pink' | 'gray';
 
@@ -53,6 +54,13 @@ export function Mine() {
   const [refreshSeconds, setRefreshSeconds] = useSetting<number>('refreshSeconds', 30);
   const [longPress, setLongPress] = useSetting<boolean>('longPressConfirm', false);
   const [widgetDirect, setWidgetDirect] = useSetting<boolean>('widgetDirect', false);
+  // 桌面卡片写共享快照失败时，小组件会停在「待同步」；这里把原因直接显示出来，不再静默。
+  const [widgetIssue, setWidgetIssue] = useState(readWidgetSyncIssue);
+  useEffect(() => {
+    const sync = () => setWidgetIssue(readWidgetSyncIssue());
+    window.addEventListener('leapmore-widget-sync', sync);
+    return () => window.removeEventListener('leapmore-widget-sync', sync);
+  }, []);
   const [carePlans] = useSetting<Record<string, { nextKm?: number | null; nextDate?: string }>>('carePlan', {});
   const [careRecords] = useSetting<Record<string, unknown[]>>('careRecords', {});
   const [greetDraft, setGreetDraft] = useState('');
@@ -189,6 +197,7 @@ export function Mine() {
       <RowLink icon="key" title="车辆密码" sub={hasOperationPin ? '操作密码用于控车确认，可改为验证后自动使用' : '登录零跑账号并选择车辆后设置'} tone="amber" to="/operation-pin"
         right={<span className="v14-pill-mini">{hasOperationPin ? '已保存 · 自动使用' : '未设置'}</span>} />
       <RowLink icon="layout" title="桌面卡片预览" sub="预览中号、大号小组件与透明度" tone="blue" to="/widgets?from=mine" />
+      {widgetIssue && <p className="v14-note" role="status">桌面卡片同步失败：{widgetIssue}。请确认已勾选保留 App 扩展并重新安装，再打开首页刷新一次。</p>}
       <RowLink icon="map" title="高德地图 Key" sub="用于车辆位置与地址解析" tone="green" onClick={() => setSheet('amap')}
         right={<span className="v14-pill-mini">{key ? '已配置' : '未配置'}</span>} />
       <RowLink icon="trash" title="缓存管理" sub="车模下载与地址查询缓存" tone="gray" onClick={() => setSheet('cache')} />

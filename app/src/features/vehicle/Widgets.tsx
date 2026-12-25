@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { App as NativeApp } from '@capacitor/app';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppBar, Seg, Sheet, asset, clock, value } from '../../ui/components';
@@ -108,6 +109,22 @@ export function PublishWidget() {
     if (!ready) return;
     const next = JSON.parse(serialized) as typeof summary;
     if (next) void widgetBridge.update(next); else void widgetBridge.clear();
+  }, [ready, serialized]);
+  // 快照没变时 WidgetKit 不会再触发刷新（比如重装后第一次打开 App、卡片还停在「待同步」），
+  // 回到前台时按当前快照再写一遍并重载时间线，让桌面卡片自己恢复。
+  useEffect(() => {
+    if (!ready || !summary) return;
+    let cancelled = false;
+    const republish = () => { if (!cancelled) void widgetBridge.update(JSON.parse(serialized) as typeof summary); };
+    // Capacitor WebView 在 iOS 上回到前台不一定触发 visibilitychange/focus，这里同时挂 appStateChange。
+    const listener = NativeApp.addListener('appStateChange', ({ isActive }) => { if (isActive) republish(); });
+    const onVisible = () => { if (document.visibilityState === 'visible') republish(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      void Promise.resolve(listener).then(handle => handle.remove()).catch(() => {});
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [ready, serialized]);
   return null;
 }

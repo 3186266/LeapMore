@@ -65,6 +65,13 @@ const plugin = registerPlugin<{
   openShortcuts(): Promise<void>;
   closeControl(): Promise<void>;
 }>('LeapWidget');
+/** 最近一次写共享快照失败的原因；成功后清空。用来在「我的/设置」里给出可见提示。 */
+let widgetSyncIssue = '';
+export function readWidgetSyncIssue() { return widgetSyncIssue; }
+export function notifyWidgetSync(issue: string) {
+  widgetSyncIssue = issue;
+  window.dispatchEvent(new Event('leapmore-widget-sync'));
+}
 export const widgetBridge = {
   async takeDemo(): Promise<DemoQuickEffect[]> {
     if (!['android','ios'].includes(Capacitor.getPlatform())) return [];
@@ -75,9 +82,23 @@ export const widgetBridge = {
   },
   async addTile(slot: string) { return (await plugin.addTile({ slot })).message; },
   openShortcuts: () => plugin.openShortcuts(),
-  async update(state: DesktopState) { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.update({ summary: state }).catch(() => {}); },
+  // 桌面快照写不进去时以前是 .catch(() => {}) 静默吞掉：重装后 App Group 不可用/扩展未装，
+  // 卡片会一直停在「待同步」而 App 里毫无提示。现在保留错误并广播，让界面能告知原因。
+  async update(state: DesktopState) {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) { notifyWidgetSync('未检测到桌面卡片插件'); return; }
+    try {
+      await plugin.update({ summary: state });
+      if (widgetSyncIssue) notifyWidgetSync('');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
+      notifyWidgetSync(message || '写入桌面卡片失败');
+    }
+  },
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
-  async clear() { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.clear().catch(() => {}); },
+  async clear() {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) return;
+    try { await plugin.clear(); } catch { /* 退出登录清卡片失败不影响流程 */ }
+  },
   async closeControl() { await plugin.closeControl().catch(() => {}); },
 };
 
