@@ -39,7 +39,8 @@ export function MoreTripMetrics({ trip, samples, children }: { trip: Trip; sampl
     measure();
     return () => observer.disconnect();
   }, []);
-  const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
+  const { highestSpeed: sampleHighestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
+  const highestSpeed = trip.maxSpeedKmh ?? sampleHighestSpeed;
   const groups: DetailMetric[][] = [
     [
       { label: '起始表显续航', icon: 'route', reading: value(rangeStart), unit: 'km' },

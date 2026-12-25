@@ -849,3 +849,4 @@ html[data-theme="dark"] .home .hero-tools { --status-surface: rgba(33, 47, 59, .
   .hero-state, .hero-charge { padding-inline: 6px; font-size: 11px; gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .hero-refresh[aria-busy="true"] svg { animation: none; opacity: .5; } }
+.form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

@@ -8,7 +8,7 @@ import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress } from '../vehicle/amapServices';
 import { tripSampleMetrics } from '../../data/tripSampleMetrics';
 import type { Charge, Point, Trip } from '../../data/ha/measurements';
-import { routeOf } from '../../data/cloud/dreamforgeTrips';
+import { routeOf } from '../../data/cloud/trackerTrips';
 
 /** 最近一次充电结束后累计行驶的里程；没有充电记录时返回 null。 */
 export function tripDistanceSinceCharge(trips: Trip[], charges: Charge[]): number | null {
@@ -76,45 +76,45 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete,
   }
   useEffect(() => cancelHold, []);
   const storedRoute = trip.route ?? [];
-  const dfTripId = trip.id.startsWith('df-') ? trip.id.slice(3) : '';
+  const trkTripId = trip.id.startsWith('trk-') ? trip.id.slice(4) : '';
   const showAddress = m.canSee('location') && !hideAddress;
-  // 云端行程列表接口不返回轨迹点；摘要没带起终点坐标时，按需拉一次轨迹点（与详情页共用同一缓存）。
+  // 轨迹服务行程列表接口不返回轨迹点；摘要没带起终点坐标时，按需拉一次轨迹点（与详情页共用同一缓存）。
   const hasEndpoints = storedRoute.length > 0 || (!!trip.startPoint && (!!trip.endPoint || trip.endedAt == null));
   const cloudPoints = useQuery({
-    queryKey: ['dreamforge', 'points', dfTripId],
-    enabled: !!dfTripId && seen && showAddress && !hasEndpoints && !!m.dreamforge.client,
+    queryKey: ['tracker', 'points', trkTripId],
+    enabled: !!trkTripId && seen && showAddress && !hasEndpoints && m.tracker.status !== 'off',
     networkMode: 'always', retry: 1, staleTime: 10 * 60_000,
-    queryFn: async () => {
-      const vehicleId = await m.dreamforge.vehicleId();
-      return (await m.dreamforge.client!.allTripPoints(vehicleId, dfTripId)).points;
-    },
+    queryFn: () => m.tracker.tripPoints(trkTripId),
   });
   const cloudRoute = cloudPoints.data?.length ? routeOf(cloudPoints.data) : [];
   const first = storedRoute[0] ?? (trip.startPoint ?? cloudRoute[0]);
   const last = storedRoute.at(-1) ?? (trip.endPoint ?? cloudRoute.at(-1));
   const firstPoint = first && first.coordinate !== 'unknown' ? mapPoint(first) : null;
   const lastPoint = last && last.coordinate !== 'unknown' ? mapPoint(last) : null;
-  const origin = useAmapAddress(firstPoint, showAddress && seen && !m.simulated);
-  const dest = useAmapAddress(lastPoint, showAddress && seen && !m.simulated);
-  const pointsPending = showAddress && !!dfTripId && !hasEndpoints && !cloudPoints.data && (cloudPoints.isLoading || cloudPoints.isFetching);
+  const origin = useAmapAddress(firstPoint, showAddress && seen && !m.simulated && !trip.startAddress);
+  const dest = useAmapAddress(lastPoint, showAddress && seen && !m.simulated && !trip.endAddress);
+  const pointsPending = showAddress && !!trkTripId && !hasEndpoints && !cloudPoints.data && (cloudPoints.isLoading || cloudPoints.isFetching);
   function legText(label: '出发地' | '目的地', point: Point | null, address: string | undefined, loading: boolean) {
     const pending = label === '出发地' ? '出发地待解析' : '目的地待解析';
     const resolving = label === '出发地' ? '正在解析出发地' : '正在解析目的地';
-    if (hideAddress) return point ? '地址已隐藏' : pending;
+    if (hideAddress) return point || address ? '地址已隐藏' : pending;
+    if (seen && address) return address;
     if (!point) return pointsPending ? resolving : pending;
     if (!seen) return pending;
     if (loading) return resolving;
     return address || '已获取坐标，暂未解析出详细地址';
   }
-  const { highestSpeed, achievement } = tripSampleMetrics(trip, trip.speeds ?? []);
+  const sampleMetrics = tripSampleMetrics(trip, trip.speeds ?? []);
+  const highestSpeed = trip.maxSpeedKmh ?? sampleMetrics.highestSpeed;
+  const achievement = sampleMetrics.achievement;
   const socUsed = trip.socStart != null && trip.socEnd != null ? Math.max(0, trip.socStart - trip.socEnd) : null;
   const rangeUsed = trip.rangeStartKm != null && trip.rangeEndKm != null && trip.rangeComparable !== false
     ? Math.max(0, trip.rangeStartKm - trip.rangeEndKm) : null;
   const start = new Date(trip.startedAt);
   const activeTrip = trip.endedAt == null;
-  const originText = legText('出发地', firstPoint, origin.data, origin.loading);
-  const destText = activeTrip && !lastPoint ? (hideAddress ? '地址已隐藏' : '行程进行中')
-    : legText('目的地', lastPoint, dest.data, dest.loading);
+  const originText = legText('出发地', firstPoint, trip.startAddress || origin.data, !trip.startAddress && origin.loading);
+  const destText = activeTrip && !lastPoint && !trip.endAddress ? (hideAddress ? '地址已隐藏' : '行程进行中')
+    : legText('目的地', lastPoint, trip.endAddress || dest.data, !trip.endAddress && dest.loading);
   const dateLabel = (start.getMonth() + 1) + '月' + start.getDate() + '日';
   const mergedCount = trip.mergedFrom?.length ?? 0;
   const unmerge = onUnmerge && mergedCount ? <div className="v14-tc-mergefoot">

@@ -5,7 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { MouseEvent, ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useModelContext } from '../context';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, clock, stamp, value } from '../../ui/components';
@@ -14,8 +14,8 @@ import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
-import { trackReadingsOf } from '../../data/cloud/dreamforgeTrips';
-import { withChargePoints } from '../../data/cloud/dreamforgeCharges';
+import { trackReadingsOf } from '../../data/cloud/trackerTrips';
+import { readTrackerConfig, saveTrackerConfig, TrackerClient } from '../../data/cloud/TrackerClient';
 import { defaultRecordSource, useSetting } from '../../data/preferences';
 import { demoActiveCharge, demoActiveTrip } from '../../data/demo';
 import type { Charge, Point, Trip } from '../../data/ha/measurements';
@@ -373,12 +373,10 @@ export function RecordsPage() {
       {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
       {m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
       {m.mode === 'cloud' && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
-      {m.mode === 'cloud' && tab === 0 && m.dreamforge.status === 'need-phone' &&
-        <Hint>补录一次官方账号手机号，即可读取车端行程记录与更精确的车辆位置。<Link className="link" to="/records-source?setting=dreamforge">去补录</Link></Hint>}
-      {m.mode === 'cloud' && tab === 0 && m.dreamforge.status === 'error' &&
-        <Hint kind="warn">云端行程暂不可用：{m.dreamforge.error} <button className="link" onClick={() => void m.dreamforge.refresh()}>重试</button></Hint>}
-      {m.mode === 'cloud' && tab === 0 && m.dreamforge.status === 'ready' && m.dreamforge.stale &&
-        <p className="tiny muted record-summary-note">车端数据这次没刷新成功，以下是上次读取的结果。<button className="link" onClick={() => void m.dreamforge.refresh()}>重新读取</button></p>}
+      {m.mode === 'cloud' && tab === 0 && m.tracker.status === 'error' &&
+        <Hint kind="warn">轨迹服务暂不可用：{m.tracker.error} <button className="link" onClick={() => void m.tracker.refresh()}>重试</button></Hint>}
+      {m.mode === 'cloud' && tab === 0 && m.tracker.status === 'ready' && m.tracker.stale &&
+        <p className="tiny muted record-summary-note">轨迹服务这次没刷新成功，以下是上次读取的结果。<button className="link" onClick={() => void m.tracker.refresh()}>重新读取</button></p>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
         <Hint kind="warn">{m.background.notice || '手机后台记录未运行，锁屏后可能漏记。'} <button className="link" onClick={() => void m.background.setActive(true)}>开启后台记录</button></Hint>}
       <div className="record-panel" id="record-panel" role="tabpanel" aria-labelledby={'record-tab-' + tab} tabIndex={0}>
@@ -423,7 +421,6 @@ export function RecordsPage() {
             </>} secondary={<ExpenseTotals title={periodTitles[period] + (chargeCost.manualCount ? '电费' : '电费估算')} totals={chargeCost} />} />
             {m.ha.rangePartial && <p className="tiny muted record-summary-note">部分充电记录暂不可用。</p>}
             {m.ha.rangeLoading && <p className="tiny muted record-summary-note" role="status">正在读取充电历史…</p>}
-            {m.dreamforge.chargesError && <p className="tiny muted record-summary-note">云端充电记录暂不可用：{m.dreamforge.chargesError}</p>}
             {!charges.length && !!m.records.charges.length && <p className="muted record-period-empty">该时段暂无充电记录。</p>}
             {!m.records.charges.length && (!cloudRecords ? <EmptyRecords kind="充电" /> : <div className="card empty"><div className="confirm-ic"><Icon name="plug" /></div>
               <b>{m.cloudRecords.loading ? '正在读取充电记录…' : m.cloudRecords.error && cloudRecords ? '无法读取充电记录' : '暂无充电记录'}</b>
@@ -643,17 +640,14 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     enabled: m.canSee('mileage') && showRoute && !!haId && m.ha.connected && !!m.ha.vin, staleTime: 5 * 60_000,
     refetchInterval: active ? 30_000 : false });
   const temperatures = useRecordTemperatures(trip, active);
-  const dfTripId = trip?.id.startsWith('df-') ? trip.id.slice(3) : '';
-  const dfPoints = useQuery({
-    queryKey: ['dreamforge', 'points', dfTripId],
-    enabled: !!dfTripId && showRoute && !!m.dreamforge.client,
+  const trkTripId = trip?.id.startsWith('trk-') ? trip.id.slice(4) : '';
+  const trkPoints = useQuery({
+    queryKey: ['tracker', 'points', trkTripId],
+    enabled: !!trkTripId && showRoute && m.tracker.status !== 'off',
     networkMode: 'always', retry: 1, staleTime: 10 * 60_000,
-    queryFn: async () => {
-      const vehicleId = await m.dreamforge.vehicleId();
-      return (await m.dreamforge.client!.allTripPoints(vehicleId, dfTripId)).points;
-    },
+    queryFn: () => m.tracker.tripPoints(trkTripId),
   });
-  const cloudTrack = useMemo(() => dfPoints.data ? trackReadingsOf(dfPoints.data) : undefined, [dfPoints.data]);
+  const cloudTrack = useMemo(() => trkPoints.data ? trackReadingsOf(trkPoints.data) : undefined, [trkPoints.data]);
   const readings = showRoute ? track.data ?? cloudTrack : undefined;
   const samples = useMemo(() => tripTimeline(trip, readings), [trip, readings]);
   const speedSamples = showRoute && readings?.length ? readings : trip?.speeds;
@@ -668,9 +662,11 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   ] : [{ label: '定位', value: '暂无定位' }] : undefined;
   const first = route[0] ?? (trip?.startPoint && trip.startPoint.coordinate !== 'unknown' ? mapPoint(trip.startPoint) : undefined);
   const last = route.at(-1) ?? (trip?.endPoint && trip.endPoint.coordinate !== 'unknown' ? mapPoint(trip.endPoint) : undefined);
-  const firstAddress = useAmapAddress(first, showRoute && !m.simulated).data;
-  const lastAddress = useAmapAddress(active || trip?.endedAt === null ? undefined : last, showRoute && !m.simulated).data;
-  const routePending = !route.length && (loading || track.isFetching || dfPoints.isFetching || !!haId && m.ha.identifying);
+  const firstAmap = useAmapAddress(first, showRoute && !m.simulated && !trip?.startAddress).data;
+  const lastAmap = useAmapAddress(active || trip?.endedAt === null ? undefined : last, showRoute && !m.simulated && !trip?.endAddress).data;
+  const firstAddress = trip?.startAddress || firstAmap;
+  const lastAddress = trip?.endAddress || lastAmap;
+  const routePending = !route.length && (loading || track.isFetching || trkPoints.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
   const liveTrip = trip?.source === 'live';
   const routeDetails = <>
@@ -686,7 +682,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为手机记录中尚未被 HA 行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
       {displayMap && (first ? <AmapView lat={first.lat} lon={first.lon} height={recordMapHeight} route={route} selectedAt={selectedAt} onRouteSelect={selectSample} /> :
         <div className="amap-view trip-map-placeholder" style={{ height: recordMapHeight }} role="status"><Icon name="map" size={22} />
-          {loading ? '正在读取行程…' : routePending ? (dfTripId ? '正在读取云端轨迹…' : '正在读取 HA 轨迹…') : '暂无可用轨迹'}
+          {loading ? '正在读取行程…' : routePending ? (trkTripId ? '正在读取轨迹服务轨迹…' : '正在读取 HA 轨迹…') : '暂无可用轨迹'}
         </div>)}
       {!displayMap && <Hint icon="shield">车辆定位未授权。</Hint>}
       <div className={'card trip-info' + (trip ? ' trip-info-expandable' : '')} aria-busy={loading}><DetailMetrics items={[
@@ -716,24 +712,8 @@ export function ChargeDetail({ restoringSession = false }: { restoringSession?: 
       <Hint>未找到这次充电记录。</Hint> : <ChargeDetailContent key={id} charge={restoringSession ? undefined : charge} loading={loadingCharge} />}</div></>;
 }
 
-function ChargeDetailContent({ charge: baseCharge, loading = false }: { charge?: Charge; loading?: boolean }) {
+function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loading?: boolean }) {
   const m = useModelContext();
-  // 云端充电记录列表不带曲线，进入详情后才按需拉一次曲线点（最多 1 万点）。
-  const [detailed, setDetailed] = useState<Charge>();
-  const [curveLoading, setCurveLoading] = useState(false);
-  const cloudChargeId = baseCharge?.id.startsWith('dfc-') ? baseCharge.id : '';
-  useEffect(() => {
-    if (!cloudChargeId || !baseCharge) return;
-    if (baseCharge.powerTimeline?.length || baseCharge.socSamples?.length) return;
-    let cancelled = false;
-    setCurveLoading(true);
-    void m.dreamforge.chargePoints(cloudChargeId)
-      .then(points => { if (!cancelled) setDetailed(withChargePoints(baseCharge, points)); })
-      .catch(() => { /* 曲线失败保留列表数据，详情页其余指标照常显示。 */ })
-      .finally(() => { if (!cancelled) setCurveLoading(false); });
-    return () => { cancelled = true; };
-  }, [cloudChargeId]);
-  const charge = detailed && detailed.id === baseCharge?.id ? detailed : baseCharge;
   const [selectedAt, selectSample] = useState<number | null>(null);
   const temperatures = useRecordTemperatures(charge, charge?.active);
   const temperature = useMemo(() => temperatures.reduce<number | null>((lowest, sample) =>
@@ -779,41 +759,77 @@ function ChargeDetailContent({ charge: baseCharge, loading = false }: { charge?:
           <Link className="link" to="/vehicle-manage?setting=energy">修改充电效率</Link>}</div>
         {charge && m.canSee('location') && <><div className="divider" /><ChargePlace detail point={charge.position} /></>}
       </div>
-      {curveLoading && <p className="tiny muted" role="status">正在读取云端充电曲线…</p>}
       {charge && showSamples && <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures} maxGap={900_000}
         selectedAt={selectedAt} onSelect={selectSample} />}
     </div>;
 }
 
-/** 云端行程服务（小零助手）连接状态与手机号补录。 */
-function DreamforgeSection() {
+/** 自建轨迹服务（lpauto-tracker）连接配置与零跑凭据同步。 */
+function TrackerSection() {
   const m = useModelContext();
-  const [phone, setPhone] = useState('');
+  const qc = useQueryClient();
+  const [initial] = useState(() => readTrackerConfig());
+  const [url, setUrl] = useState(initial.url);
+  const [secret, setSecret] = useState(initial.secret);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
-  if (m.mode !== 'cloud') return null;
-  const status = m.dreamforge.status;
-  const digits = phone.replace(/\D/g, '');
-  const note = status === 'ready' ? `已连接 · 已读取 ${m.dreamforge.trips.length} 段车端行程、${m.dreamforge.charges.length} 次充电记录，可用于行程、充电与精确位置`
-    : status === 'need-phone' ? '需要补录一次官方账号手机号来换取只读会话。手机号只保存在本机安全存储，不上传。'
-    : status === 'error' ? '连接失败：' + m.dreamforge.error
-    : status === 'loading' ? '正在连接…' : '登录零跑账号后可用。';
-  return <Section title="云端记录（小零助手）">
+  const [notice, setNotice] = useState('');
+  const saved = readTrackerConfig();
+  const dirty = url.trim() !== saved.url || secret.trim() !== saved.secret;
+  if (m.mode !== 'cloud') return <Section title="轨迹服务（自建）"><p className="tiny muted">登录零跑账号后可用。</p></Section>;
+  const status = m.tracker.status;
+  const server = m.tracker.server;
+  const session = server?.session;
+  const note = status === 'ready'
+    ? `已连接${server?.version ? ' · 服务端 v' + server.version : ''} · 已读取 ${m.tracker.trips.length} 段轨迹行程` +
+      (session ? (session.loggedIn ? ' · 服务端零跑凭据已登录' : ' · 服务端尚未登录零跑账号') : '')
+    : status === 'error' ? '连接失败：' + m.tracker.error
+    : status === 'loading' ? '正在连接轨迹服务…' : '未启用（需要登录零跑账号且有里程授权）。';
+  async function saveAndTest() {
+    if (!url.trim() || !secret.trim()) { setIssue('请填写轨迹服务地址和密钥'); return; }
+    setBusy(true); setIssue(''); setNotice('');
+    try {
+      const client = new TrackerClient({ url: url.trim(), secret: secret.trim(), autoSync: saved.autoSync });
+      const health = await client.health();
+      const state = await client.status();
+      saveTrackerConfig({ url: url.trim(), secret: secret.trim() });
+      await qc.invalidateQueries({ queryKey: ['tracker'] });
+      setNotice('连接成功：' + (health.service || 'tracker') + (health.version ? ' v' + health.version : '') +
+        (state.session.loggedIn ? ' · 服务端零跑凭据已登录' : ' · 服务端尚未登录零跑账号，将自动同步本机凭据'));
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : '连接失败，请检查地址与密钥');
+    } finally { setBusy(false); }
+  }
+  async function syncNow() {
+    if (busy) return;
+    setBusy(true); setIssue(''); setNotice('');
+    try {
+      await m.tracker.syncNow();
+      setNotice('已重新检查服务端会话并刷新行程');
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : '同步失败');
+    } finally { setBusy(false); }
+  }
+  return <Section title="轨迹服务（自建）">
     <p className="tiny muted" role="status">{note}</p>
-    {status === 'need-phone' && <>
-      <label className="prep-field">手机号
-        <input aria-label="官方账号手机号" inputMode="numeric" autoComplete="tel" maxLength={11}
-          value={phone} onChange={event => setPhone(event.target.value)} placeholder="与零跑账号一致的 11 位手机号" /></label>
-      {issue && <Hint kind="err">{issue}</Hint>}
-      <button type="button" className="btn accent sm" disabled={busy || !/^1\d{10}$/.test(digits)} onClick={() => {
-        setBusy(true); setIssue('');
-        void m.dreamforge.savePhone(digits)
-          .then(() => m.setToast('已连接云端记录'))
-          .catch(error => setIssue(error instanceof Error ? error.message : '连接失败，请稍后重试'))
-          .finally(() => setBusy(false));
-      }}>{busy ? '正在连接…' : '连接'}</button>
-    </>}
-    {status === 'error' && <button type="button" className="btn secondary sm" onClick={() => void m.dreamforge.refresh()}>重试连接</button>}
+    {m.tracker.syncError && <Hint kind="warn">零跑凭据同步失败：{m.tracker.syncError}</Hint>}
+    {status === 'ready' && session && !session.loggedIn && !m.tracker.syncError &&
+      <p className="tiny muted">服务端尚未登录零跑账号：点「立即同步凭据」把本机登录会话上传到轨迹服务。</p>}
+    {session?.loggedIn && server?.poller.lastError && <p className="tiny muted">采集器：{server.poller.lastError}</p>}
+    <label className="prep-field">服务地址
+      <input aria-label="轨迹服务地址" inputMode="url" autoComplete="off" value={url}
+        onChange={event => setUrl(event.target.value)} placeholder="http://43.226.44.69:7860" /></label>
+    <label className="prep-field">密钥（X-Tracker-Secret）
+      <input aria-label="轨迹服务密钥" autoComplete="off" value={secret}
+        onChange={event => setSecret(event.target.value)} placeholder="API_SECRET" /></label>
+    {issue && <Hint kind="err">{issue}</Hint>}
+    {notice && <p className="tiny muted" role="status">{notice}</p>}
+    <div className="form-actions">
+      <button type="button" className="btn accent sm" disabled={busy || !url.trim() || !secret.trim()} onClick={() => void saveAndTest()}>
+        {busy ? '正在连接…' : dirty ? '保存并测试' : '测试连接'}</button>
+      <button type="button" className="btn secondary sm" disabled={busy || dirty || status === 'off'} onClick={() => void syncNow()}>
+        立即同步凭据</button>
+    </div>
   </Section>;
 }
 
@@ -846,7 +862,7 @@ export function RecordsSource() {
         onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !m.ha.connected) navigate('/ha'); }}>
         <span className="radio" /><span className="so-body"><b>{label}</b><small>{description}</small></span>{badge && <span className="pill">{badge}</span>}</button>;
     })}</Section>
-    <DreamforgeSection />
+    <TrackerSection />
     {m.usesPhone && (m.manualTrip.available ? <ManualTripCard settings /> : <Section title={ios ? '后台记录' : '后台常驻'}><p className="tiny muted" role="status">{m.mode !== 'cloud' ? '登录零跑账号后可采集车辆上报。' :
       iosRecording ? (m.expired ? '登录已过期，请重新登录。' : '需要选择有里程授权的车辆。') :
       m.background.active ? '手机后台记录已启动。' : m.background.busy ? '正在切换后台记录…' :

@@ -137,9 +137,9 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     return () => { document.removeEventListener('pointerdown', hide); document.removeEventListener('keydown', escape); };
   }, [active, preset]);
   const controlBlocked = !!c.reason('climate');
-  // 车辆位置优先用小零快照：车端直报的经纬度与地址比车况信号 + 高德反查更准确。
-  const snapshot = model.canSee('location') ? model.dreamforge.snapshot : null;
-  const precisePoint = model.canSee('location') ? model.dreamforge.point : null;
+  // 车辆位置优先用轨迹服务实时车况：车端上报的经纬度与地址比车况信号 + 高德反查更准确。
+  const snapshot = model.canSee('location') ? model.tracker.snapshot : null;
+  const precisePoint = model.canSee('location') ? model.tracker.point : null;
   const locationRaw = precisePoint ?? (v.location && v.location.coordinate !== 'unknown' ? v.location : null);
   const point = locationRaw ? mapPoint(locationRaw) : null;
   const snapshotAddress = snapshot?.address?.trim() || '';
@@ -215,7 +215,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           {(point || model.simulated) && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="car" size={16} /></span>}
           <span className="v14-map-bottom">
             <b>{mapTitle}</b>
-            <small>{snapshotAddress ? '小零助手 · 车端定位' : locationAddress ? '高德地图' : hasKey ? '高德地图' : locationRaw?.at ? (model.simulated ? '2 分钟前' : stamp(locationRaw.at)) : '暂无定位'}</small>
+            <small>{snapshotAddress ? '轨迹服务 · 实时定位' : locationAddress ? '高德地图' : hasKey ? '高德地图' : locationRaw?.at ? (model.simulated ? '2 分钟前' : stamp(locationRaw.at)) : '暂无定位'}</small>
           </span>
         </Link>
         <div className="map-pills"><button className="map-pill" onClick={() => showPicture(true)}><Icon name="camera" size={13} />驻车照片</button></div>

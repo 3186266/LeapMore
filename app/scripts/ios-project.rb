@@ -47,7 +47,9 @@ info.delete('NSLocationAlwaysAndWhenInUseUsageDescription')
 background_modes = (info['UIBackgroundModes'] || []) - ['location']
 info['UIBackgroundModes'] = background_modes | ['processing']
 info['BGTaskSchedulerPermittedIdentifiers'] = (info['BGTaskSchedulerPermittedIdentifiers'] || []) | ['$(PRODUCT_BUNDLE_IDENTIFIER).trip.manual', '$(PRODUCT_BUNDLE_IDENTIFIER).trip.*']
-ats = { 'NSAllowsLocalNetworking' => true }
+# 自建轨迹服务默认是公网 IP + 端口（http://43.226.44.69:7860），ATS 需要放开明文 HTTP；
+# 用户也可能在 App 内改填其他 http 地址，因此允许任意明文加载（仅自用巨魔分发）。
+ats = { 'NSAllowsLocalNetworking' => true, 'NSAllowsArbitraryLoads' => true }
 host = ENV['LEAPMORE_IOS_HA_HTTP_HOST']
 if host && !host.empty?
   raise '仅支持显式 .local HA 明文主机' unless host.match?(/\A[a-z0-9][a-z0-9.-]*\.local\z/i)

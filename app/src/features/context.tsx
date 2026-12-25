@@ -10,9 +10,8 @@ import { dailyEnergy } from '../data/ha/measurements';
 import { periodTitles, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { applyTripMerges, mergedTripId, type TripMerge } from '../data/tripMerge';
-import { mergeDreamforgeTrips } from '../data/cloud/dreamforgeTrips';
-import { mergeDreamforgeCharges } from '../data/cloud/dreamforgeCharges';
-import { useDreamforge } from './records/useDreamforge';
+import { mergeTrackerTrips } from '../data/cloud/trackerTrips';
+import { useTracker } from './records/useTracker';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
@@ -419,18 +418,15 @@ function useModel(widgetControl: boolean) {
   const scenario = simulated ? debug.scenario : cloudState.isError ? 'offline' as const : stale ? 'stale' as const : 'normal' as const;
   const combinedTrips = useMemo(() => combineTrips(cloudRecords.trips, ha.records.trips), [cloudRecords.trips, ha.records.trips]);
   const combinedCharges = useMemo(() => combineCharges(cloudRecords.charges, ha.records.charges), [cloudRecords.charges, ha.records.charges]);
-  // 第三方行程服务（小零助手）只做增强：失败时保持本地采样的既有行为。
-  const dreamforge = useDreamforge(mode === 'cloud' ? cloud : null, vehicle,
+  // 自建轨迹服务：行程、轨迹点与实时车辆位置；小零助手云端记录已停用。
+  const tracker = useTracker(mode === 'cloud' ? cloud : null, vehicle,
     mode === 'cloud' && !widgetControl && !expired && !!vehicle && grants.mileage,
     {
-      // 首页与位置页都使用小零快照：它带车端直报的精确坐标与地址，比车况信号和高德反查更准。
+      // 首页与位置页都使用轨迹服务的实时车况（含精确坐标与地址），比车况信号和高德反查更准。
       location: !widgetControl && (route.pathname === '/location' || route.pathname === '/home'),
-      charges: !widgetControl && (route.pathname.startsWith('/records') || route.pathname.startsWith('/charging') ||
-        route.pathname.startsWith('/charges') || route.pathname === '/home'),
     });
-  const mergedTrips = useMemo(() => mergeDreamforgeTrips(dreamforge.trips, combinedTrips.trips), [dreamforge.trips, combinedTrips.trips]);
-  const mergedCharges = useMemo(() => mergeDreamforgeCharges(dreamforge.charges, combinedCharges.charges),
-    [dreamforge.charges, combinedCharges.charges]);
+  const mergedTrips = useMemo(() => mergeTrackerTrips(tracker.trips, combinedTrips.trips), [tracker.trips, combinedTrips.trips]);
+  const mergedCharges = combinedCharges.charges;
   const rawRecords = useMemo(() => {
     if (!grants.mileage || expired || !currentId || !localRecords && simulated) return { trips: [], charges: [] };
     if (simulated) return demoRecords();
@@ -450,8 +446,7 @@ function useModel(widgetControl: boolean) {
   const removedLocal = useDeletedTrips(recordVehicleScope, ownedLegacyScope);
   const restoringDeletions = removedLocal.isLoading;
   const tripsLoading = restoringDeletions || cloudRecords.restoringFrames || ha.restoringTrips;
-  const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges ||
-    mode === 'cloud' && dreamforge.status === 'loading' && !dreamforge.charges.length;
+  const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
   const scopeMerges = useMemo(() => recordVehicleScope ? tripMerges[recordVehicleScope] ?? [] : [], [recordVehicleScope, tripMerges]);
   const records = useMemo(() => {
     if (restoringDeletions) return { ...rawRecords, trips: [] };
@@ -580,7 +575,7 @@ function useModel(widgetControl: boolean) {
         setVehicleEnergySettings(values => ({ ...values, [energyScope]: settings }));
       }
     },
-    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, mergeTrips, unmergeTrip, tripMerges: scopeMerges, ha, background, client, cloudKey, cloudRecords, dreamforge, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
+    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, mergeTrips, unmergeTrip, tripMerges: scopeMerges, ha, background, client, cloudKey, cloudRecords, tracker, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
     chargeFees,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&

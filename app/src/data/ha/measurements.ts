@@ -14,6 +14,10 @@ export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: 
   rangeStartKm?: number | null; rangeEndKm?: number | null; rangeComparable?: boolean; reconstructed?: boolean;
   startOdometerKm?: number | null; endOdometerKm?: number | null; lastSampleAt?: number; formerIds?: string[];
   mileageRemainder?: boolean; startPoint?: Point | null; endPoint?: Point | null;
+  /** 轨迹服务提供的行程最高速度（列表未带轨迹点时用于展示）。 */
+  maxSpeedKmh?: number | null;
+  /** 轨迹服务已解析好的起点/终点地名（优先于高德反查）。 */
+  startAddress?: string; endAddress?: string;
   mergedFrom?: string[]; mergedAt?: number };
 export type Charge = ChargeSession & { position?: Point; powers: { at: number; value: number }[]; powerTimeline?: MetricSample[]; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[]; group?: 'archive'; active?: boolean;
   energyBasis?: 'official' | 'soc'; sampledId?: string; minRecordedBatteryTempC?: number };

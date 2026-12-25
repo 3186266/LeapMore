@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
 import { Capacitor } from '@capacitor/core';
+import { readTrackerConfig } from '../../data/cloud/TrackerClient';
 import { readWidgetCarState, readWidgetSyncIssue, readWidgetSyncState, widgetBridge } from '../../platform/widgets';
 import { Section, stamp } from '../../ui/components';
 import { Icon, type IconName } from '../../ui/Icon';
@@ -114,6 +115,10 @@ export function Diagnostics() {
         widgetPlugin: String(Capacitor.isPluginAvailable('LeapWidget')), widgetSyncIssue: readWidgetSyncIssue() || 'none',
         widgetSync: JSON.stringify(readWidgetSyncState()), widgetCar: JSON.stringify(readWidgetCarState()),
         widgetNative: await widgetBridge.diagnose(),
+        // 自建轨迹服务（替代小零助手云端记录）：地址、连接状态、服务端会话与行程条数。
+        trackerUrl: readTrackerConfig().url || 'none', trackerStatus: m.tracker.status,
+        trackerError: m.tracker.error || 'none', trackerSyncError: m.tracker.syncError || 'none',
+        trackerTrips: String(m.tracker.trips.length), trackerServer: JSON.stringify(m.tracker.server ?? null),
       }, runs);
       const name = 'leapmore-diagnostics-' + captured.toISOString().replace(/[^0-9]/g, '').slice(0, 17) + '.' + format;
       setNotice(await saveTextFile(name, report) ? '诊断报告已导出。' : '已取消导出。');

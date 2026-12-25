@@ -56,12 +56,12 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
   ) : [];
   const loading = permitted && (!near || previews.some(query => query.isFetching));
   const unavailable = previews.some(query => query.isError || !connected && !query.data);
-  // 车端直报的行程只在详情报文里拉轨迹点（最多 1 万点），列表这里不预取，避免一次开页几十个请求。
-  const cloudOnly = trips.some(trip => trip.id.startsWith('df-'));
-  // 官方云端行程（非 df-）不提供轨迹点接口，标「无轨迹」比只写「暂无」更准确。
+  // 轨迹服务行程只在详情报文里拉轨迹点（最多 5000 点），列表这里不预取，避免一次开页几十个请求。
+  const cloudOnly = trips.some(trip => trip.id.startsWith('trk-'));
+  // 官方云端行程（非 trk-）不提供轨迹点接口，标「无轨迹」比只写「暂无」更准确。
   const cloudNoRoute = !cloudOnly && trips.some(trip => trip.source === 'live');
   const label = !permitted ? '定位未授权' : runs.length ? daily ? '当日合并轨迹' : '行程轨迹缩略图' :
-    loading ? '正在读取轨迹' : cloudOnly ? '云端行程 · 点开查看轨迹' : cloudNoRoute ? '云端记录 · 无轨迹'
+    loading ? '正在读取轨迹' : cloudOnly ? '轨迹服务行程 · 点开查看轨迹' : cloudNoRoute ? '云端记录 · 无轨迹'
       : unavailable ? '轨迹暂不可用' : daily ? '当天无轨迹' : '暂无轨迹';
 
   return <div className="trip-thumbnail" ref={element} role="img" aria-label={label} data-preview-status={runs.length ? 'ready' : loading ? 'loading' : 'unavailable'}>
