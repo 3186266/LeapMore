@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { CSSProperties } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import widgetPalette from '../../data/widgetPalette.json';
@@ -14,6 +15,45 @@ import { saveSetting } from '../../data/localDatabase';
 import type { WidgetControlRequest, DesktopState } from '../../platform/widgets';
 
 type WidgetSize = 'small' | 'medium' | 'large';
+/** 真实 2D 车图：官方 /carpicture/key/package 资源包按本车颜色渲染的 PNG（data URL）。 */
+function useWidgetCarPicture(model: ReturnType<typeof useModelContext>) {
+  const query = useQuery({
+    queryKey: ['cloud', 'car-picture', model.cloudKey], enabled: !!model.client && !!model.vehicleId && !model.expired,
+    queryFn: () => model.client!.getCarPicture(model.vehicleId), retry: false, staleTime: 600_000,
+  });
+  return typeof query.data === 'string' ? query.data : '';
+}
+/** 官方 2D 车图缩到长边 ≤540 再交给原生写共享容器，控制扩展的解码内存与文件体积。 */
+async function shrinkCarPicture(dataUrl: string): Promise<string> {
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const node = new Image();
+      node.onload = () => resolve(node);
+      node.onerror = reject;
+      node.src = dataUrl;
+    });
+    const longest = Math.max(image.naturalWidth, image.naturalHeight);
+    if (longest <= 540) return dataUrl;
+    const scale = 540 / longest;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png');
+  } catch { return dataUrl; }
+}
+function usePublishWidgetCarImage(model: ReturnType<typeof useModelContext>) {
+  const picture = useWidgetCarPicture(model);
+  useEffect(() => {
+    if (!/^data:image\//.test(picture)) return;
+    let cancelled = false;
+    void shrinkCarPicture(picture).then(data => { if (!cancelled) return widgetBridge.setCarImage(data); });
+    return () => { cancelled = true; };
+  }, [picture]);
+  return picture;
+}
 function useWidgetData() {
   const model = useModelContext();
   const commands = useVehicleControls();
@@ -96,6 +136,7 @@ export function PublishWidget() {
     window.addEventListener(widgetOpacityChanged, refresh);
     return () => window.removeEventListener(widgetOpacityChanged, refresh);
   }, []);
+  usePublishWidgetCarImage(model);
   const real = buildSummary({ current, range, state, model, commands, controls, seals, note, opacity });
   const placeholder = !real && (model.vehicle || model.expired) ? placeholderSummary(model, opacity) : null;
   // 真实快照要等控制态就绪再发：刚启动那几百毫秒 canLock/canControl 还是 false，
@@ -201,7 +242,8 @@ export function WidgetPreview() {
   const note = recentControlSuccess();
   const stat = (v: string, unit: string, label: string) => <div className="widget-stat"><strong className="num">{v}<small>{v === '—' && unit === '%' ? '' : unit}</small></strong><span>{label}</span></div>;
   const logo = <img className="widget-logo" src={asset('leaplink-icon-simple.png')} alt="" />;
-  const car = <img className="widget-car" src={asset('leapmore-widget-car.png')} alt="" />;
+  const carPicture = usePublishWidgetCarImage(model);
+  const car = <img className="widget-car" src={carPicture || asset('leapmore-widget-car.png')} alt="" />;
   const previewControls = size === 'medium' ? [
     ...controls.slice(0, 3),
     { id: 'refresh', icon: 'refresh' as const, label: '刷新车况', title: '刷新车况', invoke: () => void model.refresh(true), enabled: true, active: false },

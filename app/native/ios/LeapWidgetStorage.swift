@@ -103,6 +103,8 @@ enum LeapWidgetStorage {
 
     /// 扩展每次读快照后把自身视角的诊断写到这里；主 App 导出诊断报告时一并带出。
     static var readDiagFile: URL? { container?.appendingPathComponent("widget-read-diag.json") }
+    /// 主 App 把官方资源包里的真实 2D 车图（本车颜色 PNG）写到这里，桌面卡片优先显示它。
+    static var carImageFile: URL? { container?.appendingPathComponent("widget-car.png") }
 
     /// 直接解析本进程可执行文件里内嵌的签名 entitlements（slot 5 的 XML），
     /// 看签名里到底有没有 application-groups —— 不用 SecTask 这类私有 API。

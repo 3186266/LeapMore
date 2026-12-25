@@ -212,7 +212,7 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts", "diagnose"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts", "diagnose", "setCarImage"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let storage = LeapWidgetStorage.defaults
@@ -261,6 +261,34 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["detail": LeapWidgetStorage.diagnose()])
     }
 
+    /// 写入真实 2D 车图（data:image/png;base64,...，来自官方的 /carpicture/key/package 资源包）。
+    /// 扩展渲染时优先读共享容器里的这张图，没有才回退到内置的银色默认车图。
+    @objc func setCarImage(_ call: CAPPluginCall) {
+        guard let raw = call.getString("data"), let comma = raw.range(of: ",") else {
+            call.reject("车图数据无效")
+            return
+        }
+        let header = raw[raw.startIndex..<comma.lowerBound]
+        guard header.contains("base64"),
+              let bytes = Data(base64Encoded: String(raw[comma.upperBound...]), options: .ignoreUnknownCharacters),
+              bytes.count > 64 else {
+            call.reject("车图数据无效")
+            return
+        }
+        guard let file = LeapWidgetStorage.carImageFile else {
+            call.reject("桌面卡片共享存储不可用（" + LeapWidgetStorage.hint() + "）")
+            return
+        }
+        do {
+            try bytes.write(to: file, options: .atomic)
+        } catch {
+            call.reject("车图写入失败：" + error.localizedDescription)
+            return
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
+        call.resolve(["bytes": bytes.count])
+    }
+
     @objc func publishQuick(_ call: CAPPluginCall) {
         guard let targets = call.getArray("targets"), let storage,
               let data = try? JSONSerialization.data(withJSONObject: targets, options: .sortedKeys) else {
@@ -307,6 +335,7 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         storage?.removeObject(forKey: "vehicle-summary-at")
         if let file = LeapWidgetStorage.summaryFile { try? FileManager.default.removeItem(at: file) }
         if let atFile = LeapWidgetStorage.summaryAtFile { try? FileManager.default.removeItem(at: atFile) }
+        if let car = LeapWidgetStorage.carImageFile { try? FileManager.default.removeItem(at: car) }
         storage?.removeObject(forKey: "quick-targets")
         storage?.removeObject(forKey: "quick-pending")
         storage?.removeObject(forKey: "quick-review")

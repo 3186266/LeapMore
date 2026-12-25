@@ -320,8 +320,11 @@ private struct Card: View {
         }
     }
 
-    /// 车辆图优先取资源目录，缺失时回退到同目录 PNG 文件，避免整块变问号。
+    /// 车辆图优先用主 App 写进共享容器的真实 2D 车图（官方资源包、与本车颜色一致），
+    /// 读不到再回退资源目录、最后回退同目录 PNG 文件，避免整块变问号。
     private var carImage: UIImage? {
+        if let file = LeapWidgetStorage.carImageFile, let data = try? Data(contentsOf: file),
+           let image = UIImage(data: data), image.size.width > 16 { return image }
         if let image = UIImage(named: "widget_car") { return image }
         if let url = Bundle.main.url(forResource: "widget_car", withExtension: "png"),
            let data = try? Data(contentsOf: url), let image = UIImage(data: data) { return image }

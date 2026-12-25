@@ -65,11 +65,15 @@ const plugin = registerPlugin<{
   openShortcuts(): Promise<void>;
   closeControl(): Promise<void>;
   diagnose(): Promise<{ detail: string }>;
+  setCarImage(options: { data: string }): Promise<{ bytes?: number }>;
 }>('LeapWidget');
 /** 最近一次写共享快照失败的原因；成功后清空。用来在「我的/设置」里给出可见提示。 */
 let widgetSyncIssue = '';
 /** 最近一次调用桌面卡片插件的结果，导出诊断报告时用来区分「写失败」还是「扩展读不到」。 */
 let widgetSyncState = { attempts: 0, ok: 0, failed: 0, lastAt: '', lastOkAt: '', lastErrorAt: '', lastResult: 'never' };
+/** 真实 2D 车图（官方资源包、本车颜色）的写入状态；导出诊断报告时会带出。 */
+let widgetCarState = { sent: '', result: 'never', bytes: 0, error: '' };
+export function readWidgetCarState() { return { ...widgetCarState }; }
 export function readWidgetSyncIssue() { return widgetSyncIssue; }
 export function readWidgetSyncState() { return { ...widgetSyncState, issue: widgetSyncIssue }; }
 export function notifyWidgetSync(issue: string) {
@@ -114,6 +118,20 @@ export const widgetBridge = {
     try { await plugin.clear(); } catch { /* 退出登录清卡片失败不影响流程 */ }
   },
   async closeControl() { await plugin.closeControl().catch(() => {}); },
+  /** 把真实 2D 车图（官方资源包 PNG，本车颜色）写进共享容器，桌面卡片优先显示它；同一张图不重复写。 */
+  async setCarImage(dataUrl: string) {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) return;
+    if (!/^data:image\//.test(dataUrl) || dataUrl.length < 128) return;
+    const fingerprint = dataUrl.length + ':' + dataUrl.slice(-64);
+    if (fingerprint === widgetCarState.sent && widgetCarState.result === 'ok') return;
+    try {
+      const res = await plugin.setCarImage({ data: dataUrl });
+      widgetCarState = { sent: fingerprint, result: 'ok', bytes: Number(res?.bytes ?? 0), error: '' };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
+      widgetCarState = { ...widgetCarState, result: 'rejected', error: message || '车图写入失败' };
+    }
+  },
   /** 原生侧 App Group 自检：容器解析方式、entitlements、扩展最近一次读取视角（导出诊断报告用）。 */
   async diagnose(): Promise<string> {
     if (!Capacitor.isPluginAvailable('LeapWidget')) return 'unavailable';

@@ -11,7 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
 import { Capacitor } from '@capacitor/core';
-import { readWidgetSyncIssue, readWidgetSyncState, widgetBridge } from '../../platform/widgets';
+import { readWidgetCarState, readWidgetSyncIssue, readWidgetSyncState, widgetBridge } from '../../platform/widgets';
 import { Section, stamp } from '../../ui/components';
 import { Icon, type IconName } from '../../ui/Icon';
 import { useVehicleVisual, VehicleModel } from '../appearance/VehicleModel';
@@ -112,7 +112,8 @@ export function Diagnostics() {
         ha: m.ha.expired ? 'expired' : m.ha.error ? 'error' : m.ha.connected ? 'connected' : 'disconnected',
         // 桌面卡片同步状态：写入端是否被系统拒绝（区分「主 App 写失败」和「扩展读不到」）。
         widgetPlugin: String(Capacitor.isPluginAvailable('LeapWidget')), widgetSyncIssue: readWidgetSyncIssue() || 'none',
-        widgetSync: JSON.stringify(readWidgetSyncState()), widgetNative: await widgetBridge.diagnose(),
+        widgetSync: JSON.stringify(readWidgetSyncState()), widgetCar: JSON.stringify(readWidgetCarState()),
+        widgetNative: await widgetBridge.diagnose(),
       }, runs);
       const name = 'leapmore-diagnostics-' + captured.toISOString().replace(/[^0-9]/g, '').slice(0, 17) + '.' + format;
       setNotice(await saveTextFile(name, report) ? '诊断报告已导出。' : '已取消导出。');
