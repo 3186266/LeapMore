@@ -1092,11 +1092,17 @@ export class LiveVehicleClient implements VehicleClient {
     const passwordCard = text(key.passwordCard);
     const plainText = text(key.plainText);
     const signResult = text(key.signResult);
+    // 官方/小零助手 v1.3.1 起：bluetoothKey.deviceId 是云端签发证书时绑定的设备 ID，
+    // T03 keyString 必须优先用它（否则部分车辆会偶发「校验失败」）。
+    const serverDeviceId = text(key.deviceId);
     if (!ecdhPublicKey || !passwordCard || !plainText || !signResult) {
       throw new RemoteCommandError('云端蓝牙钥匙响应缺少证书字段，请稍后再试。');
     }
     const keyType = Number(key.keyType ?? 0) === 1 ? 1 : 0;
-    return { vin, ecdhPublicKey, keyType, passwordCard, plainText, signResult, fetchedAt: Date.now() };
+    return {
+      vin, ecdhPublicKey, keyType, passwordCard, plainText, signResult, fetchedAt: Date.now(),
+      ...(serverDeviceId ? { serverDeviceId } : {}),
+    };
   }
   /** 上报蓝牙解闭锁记录（失败不影响本地流程）。 */
   async uploadDigitalKeyRecord(vehicleId: string, locked: boolean): Promise<boolean> {

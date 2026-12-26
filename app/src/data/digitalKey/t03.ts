@@ -3,6 +3,9 @@ import {
   base64Of, bytesOfBase64, concatBytes, decodeLE, encodeLE, fromUtf8, sessionDecrypt, sessionEncrypt, utf8,
   type DigitalKeyCertificate, type DigitalKeySession,
 } from './crypto';
+import { t03KeyString } from './keyString';
+
+export { t03KeyString } from './keyString';
 
 /**
  * 零跑 T03 蓝牙数字钥匙协议（从官方 APK 逆向）：
@@ -49,16 +52,6 @@ export function t03MatchesManufacturerData(vin: string, manufacturerBase64?: str
 /** ctlcode = MD5(车辆操作密码).hex[8..24]。 */
 export function t03Ctlcode(pin: string): string {
   return md5(pin).slice(8, 24);
-}
-
-/** keyString：证书 plainText 分号数组；长度 >= 4 时把 [1] 替换为 accountId、[2] 替换为 deviceId。 */
-export function t03KeyString(cert: DigitalKeyCertificate, accountId: string, deviceId: string): string {
-  const parts = cert.plainText.split(';');
-  if (parts.length >= 4) {
-    parts[1] = accountId;
-    parts[2] = deviceId;
-  }
-  return parts.join(';');
 }
 
 export interface T03RequestInput {

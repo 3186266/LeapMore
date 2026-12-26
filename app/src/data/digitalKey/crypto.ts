@@ -18,6 +18,9 @@ export interface DigitalKeyCertificate {
   plainText: string;
   signResult: string;
   fetchedAt?: number;
+  /** 云端 syncBluetoothKeys 返回的 bluetoothKey.deviceId（钥匙签发设备 ID）。
+   *  T03 指令的 keyString 第 3 段优先使用该值，避免本机设备 ID 与云端签发记录不一致导致车辆校验失败。 */
+  serverDeviceId?: string;
 }
 
 export interface DigitalKeySession {

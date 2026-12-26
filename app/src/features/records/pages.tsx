@@ -36,6 +36,8 @@ import { ChargeThumbnail } from './ChargeThumbnail';
 import { useRecordSwipe } from './useRecordSwipe';
 import { ExportRecords } from './ExportRecords';
 import { TripCard } from './SummaryCards';
+import { TripDrivingScoreCard, TripPowerCurveCard } from './TripInsights';
+import { tripDrivingScore, tripPowerSeries } from '../../data/tripInsights';
 
 const types = { ac: '交流 · 慢充', dc: '直流 · 快充', mixed: '多种类型', unknown: '类型未知' };
 const socText = (soc: number | null | undefined) => soc == null ? '—' : value(soc, 1) + '%';
@@ -657,6 +659,9 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const detailTrip = useMemo(() => trip ? enrichTrackerTrip(trip, {
     points: trkPoints.data, live: m.tracker.snapshot, capacityKwh: m.energySettings.capacityKwh,
   }) : undefined, [trip, trkPoints.data, m.tracker.snapshot, m.energySettings.capacityKwh]);
+  // 驾驶评分与功率曲线：按相邻采样的真实时间间隔积分，兼容轨迹服务 5–15 秒动态采样。
+  const powerSamples = useMemo(() => tripPowerSeries(trkPoints.data), [trkPoints.data]);
+  const drivingScore = useMemo(() => tripDrivingScore(trkPoints.data), [trkPoints.data]);
   const readings = showRoute ? track.data ?? cloudTrack : undefined;
   const samples = useMemo(() => tripTimeline(trip, readings), [trip, readings]);
   const speedSamples = showRoute && readings?.length ? readings : trip?.speeds;
@@ -705,6 +710,8 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       {detailTrip ? <MoreTripMetrics trip={detailTrip} samples={samples}>{routeDetails}</MoreTripMetrics> : routeDetails}
       </div>
       {trip && <Timeline title="行程采样" unit="km/h" temperatures={temperatures} temperatureLabel={temperatureLabel} samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}
+      {trip && <TripDrivingScoreCard insight={drivingScore} />}
+      {trip && powerSamples.length > 1 && <TripPowerCurveCard samples={powerSamples} />}
       {trip?.source === 'live' && detailTrip?.energyKwh === null && (m.energySettings.capacityKwh === null ?
         <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <Link className="link" to="/vehicle-manage?setting=energy">设置容量</Link></Hint> :
         <Hint>需要记录到行程起止电量下降才能估算耗电。</Hint>)}

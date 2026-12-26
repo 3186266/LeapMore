@@ -86,7 +86,7 @@ export function DigitalKeyPage() {
     try {
       const cert = await m.client.syncDigitalKeyCertificate(m.vehicleId);
       digitalKeyEngine.setCertificate(cert, accountId, deviceId);
-      m.setToast('蓝牙数字钥匙证书已同步');
+      m.setToast(cert.serverDeviceId ? '蓝牙数字钥匙证书已同步（含云端签发设备）' : '蓝牙数字钥匙证书已同步');
     } catch (error) {
       setNote('同步证书失败：' + errorText(error));
     } finally {
@@ -177,6 +177,7 @@ export function DigitalKeyPage() {
     <Section title="云端证书">
       {state.certificate ? <>
         <Row icon="key" title="蓝牙钥匙证书" sub={'密钥类型 ' + keyTypeLabel(state.certificate.keyType)
+          + (state.certificate.serverDeviceId ? ' · 已带云端签发设备' : '')
           + (state.certificate.fetchedAt ? ' · 同步于 ' + stamp(state.certificate.fetchedAt) : '')} right="已同步" />
         <p className="tiny muted">证书仅保存在本机，用于与车辆蓝牙进行密钥协商与签名认证。</p>
       </> : <p className="tiny muted">尚未同步证书。证书由零跑云端为本账号与当前车辆下发，同步后即可扫描并连接车辆蓝牙。</p>}

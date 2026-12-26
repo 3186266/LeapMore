@@ -961,8 +961,8 @@ class DigitalKeyEngine {
           });
         } else {
           this.set({
-            lastReceipt: `车辆拒绝自动控车：${JSON.stringify(result.raw)}`,
-            message: '车辆拒绝了自动控车，已暂停感应；请检查车辆密码后重试',
+            lastReceipt: `车辆拒绝自动控车（response=${result.response || '空'}）：${JSON.stringify(result.raw)}`,
+            message: `车辆拒绝了自动控车（代码 ${result.response || '空'}），可能是车辆密码有误，或当前设备钥匙签发校验未通过；已暂停感应`,
             proximityPaused: true,
           });
         }
@@ -981,8 +981,8 @@ class DigitalKeyEngine {
         });
       } else {
         this.set({
-          lastReceipt: `车辆回执：${JSON.stringify(result.raw)}`,
-          message: `车辆未确认${label}（response=${result.response || '空'}），请检查车辆操作密码或车辆状态`,
+          lastReceipt: `车辆拒绝${label}（response=${result.response || '空'}）：${JSON.stringify(result.raw)}`,
+          message: `车辆拒绝了指令（代码 ${result.response || '空'}），可能是车辆密码有误，或当前设备钥匙签发校验未通过。`,
         });
       }
     }

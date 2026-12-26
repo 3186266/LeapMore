@@ -850,3 +850,26 @@ html[data-theme="dark"] .home .hero-tools { --status-surface: rgba(33, 47, 59, .
 }
 @media (prefers-reduced-motion: reduce) { .hero-refresh[aria-busy="true"] svg { animation: none; opacity: .5; } }
 .form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* 行程驾驶评分 & 功率曲线（5–15 秒动态采样） */
+.trip-score-card { display: grid; gap: 12px; }
+.trip-score-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.trip-score-head h3 { margin: 0 0 2px; font-size: 16px; color: var(--text); }
+.trip-score-head p { margin: 0; line-height: 1.4; }
+.trip-score-badge { display: flex; flex-direction: column; align-items: flex-end; flex: none; line-height: 1.1; color: var(--accent); }
+.trip-score-badge b { font-size: 34px; font-weight: 800; letter-spacing: -.5px; }
+.trip-score-badge span { margin-top: 3px; font-size: 11px; font-weight: 600; }
+.trip-score-badge[data-grade="优秀"] { color: var(--success); }
+.trip-score-badge[data-grade="一般"] { color: var(--warning); }
+.trip-score-badge[data-grade="待改善"] { color: var(--error); }
+.trip-score-bars { display: grid; gap: 8px; }
+.trip-score-bar { display: grid; grid-template-columns: 86px minmax(0, 1fr) 28px; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+.trip-score-track { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.trip-score-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.trip-score-bar b { text-align: right; font-size: 12px; color: var(--text); }
+.trip-score-card > p, .trip-power-card > p { margin: 0; line-height: 1.45; }
+.trip-power-card .chart-head { align-items: baseline; justify-content: space-between; gap: 8px; }
+.trip-power-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; font-size: 12px; color: var(--text2); }
+.trip-power-stats b { color: var(--text); }
+.trip-power-chart text { fill: var(--text2); font-size: 10px; font-variant-numeric: tabular-nums; }
+.trip-power-zero { stroke-dasharray: none; opacity: .8; }
