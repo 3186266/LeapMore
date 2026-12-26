@@ -133,6 +133,7 @@ html[data-theme="dark"] .v14-chip.warn { background: rgba(240, 165, 60, .18); co
 }
 .v14-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .65; }
 .v14-status[data-active] { color: var(--v14-green); }
+.v14-status[data-warn] { color: var(--error); }
 .v14-refresh {
   display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
   border: 1px solid var(--v14-edge); border-radius: 50%; background: var(--v14-glass); color: var(--text); cursor: pointer;

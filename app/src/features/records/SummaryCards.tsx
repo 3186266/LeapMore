@@ -7,20 +7,11 @@ import { clock, stamp, value } from '../../ui/components';
 import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress } from '../vehicle/amapServices';
 import { tripSampleMetrics } from '../../data/tripSampleMetrics';
+import { tripDistanceSinceCharge } from '../../data/sinceCharge';
 import type { Charge, Point, Trip } from '../../data/ha/measurements';
 import { enrichTrackerTrip, routeOf } from '../../data/cloud/trackerTrips';
 
-/** 最近一次充电结束后累计行驶的里程；没有充电记录时返回 null。 */
-export function tripDistanceSinceCharge(trips: Trip[], charges: Charge[]): number | null {
-  let latest: Charge | undefined;
-  for (const charge of charges) if (!latest || charge.startedAt > latest.startedAt) latest = charge;
-  if (!latest) return null;
-  const since = latest.endedAt ?? latest.startedAt;
-  const after = trips.filter(trip => trip.startedAt >= since);
-  let sum = 0, known = 0;
-  for (const trip of after) if (trip.distanceKm != null) { sum += trip.distanceKm; known++; }
-  return known ? sum : after.length ? null : 0;
-}
+export { tripDistanceSinceCharge };
 
 export function durationText(minutes: number | null | undefined) {
   if (minutes == null || !Number.isFinite(minutes)) return '—';

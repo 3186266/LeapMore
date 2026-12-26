@@ -13,6 +13,7 @@ import { useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { useSetting } from '../../data/preferences';
 import { tripDistanceSinceCharge } from '../records/SummaryCards';
+import { tripDistanceSinceInferredCharge } from '../../data/sinceCharge';
 import carTopImage from '../../assets/car-top-silver.webp';
 
 export function Tires({ close }: { close: () => void }) {
@@ -117,7 +118,6 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
   const [picture, showPicture] = useState(false);
   const [greeting, setGreeting] = useSetting<string>('homeGreeting', '尊贵的零跑车主');
   const [greetDraft, setGreetDraft] = useState<string | null>(null);
-  const [compactMode, setCompactMode] = useSetting<boolean>('compactHome', false);
   const [carImage] = useSetting<string>('homeCarImage', '');
   useEffect(() => {
     if (!active) { showPreset(false); showTires(false); showPicture(false); setGreetDraft(null); }
@@ -148,7 +148,8 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
   const mapTitle = addressText ? addressText.length > 16 ? addressText.slice(0, 15) + '…' : addressText
     : point ? point.lat.toFixed(4) + ', ' + point.lon.toFixed(4) : '车辆位置';
   const reev = v.powertrain === 'reev';
-  const sinceCharge = tripDistanceSinceCharge(model.records.trips, model.records.charges);
+  const sinceCharge = tripDistanceSinceCharge(model.records.trips, model.records.charges)
+    ?? tripDistanceSinceInferredCharge(model.records.trips);
   const updatedAt = model.simulated ? undefined : clock(v.reportedAt ?? v.at);
   const greetingText = greeting?.trim() || '尊贵的零跑车主';
   function saveGreeting() {
@@ -156,17 +157,18 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     setGreeting(next || '尊贵的零跑车主');
     setGreetDraft(null);
   }
-  return <div className={'home v14-home' + (compactMode ? ' v14-compact' : '')}>
+  return <div className="home v14-home v14-compact">
     <div className="v14-topline">
       <div className="v14-tools">
-        <span className="v14-status" data-active={v.driving || undefined}><i aria-hidden="true" />{v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车'}</span>
+        <span className="v14-status" data-warn={v.locked === false || undefined} title="车门锁状态">
+          <Icon name={v.locked === false ? 'doorUnlock' : 'doorLock'} size={13} />
+          {v.locked == null ? '锁车状态未知' : v.locked ? '已锁车' : '未锁车'}
+        </span>
         <Link className="v14-status" data-active={v.charging === 'charging' || v.charging === 'done' || undefined} to="/charging">
           <Icon name={v.charging === 'charging' ? 'bolt' : 'plug'} size={13} />{chargeLabels[v.charging]}</Link>
         <button className="v14-refresh" aria-label="刷新" aria-busy={model.refreshing} disabled={model.refreshing}
           onClick={() => void model.refresh(true)}><Icon name="refresh" size={15} /></button>
       </div>
-      <button type="button" className="v14-pill" aria-pressed={compactMode} onClick={() => setCompactMode(!compactMode)}>
-        紧凑模式<Icon name="layout" size={14} /></button>
     </div>
     <div className="v14-welcome-row">
       {greetDraft !== null ? <input className="v14-welcome-input" autoFocus value={greetDraft} maxLength={16} aria-label="首页欢迎词"

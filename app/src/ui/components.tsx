@@ -69,6 +69,26 @@ function handleAndroidDialogBack(node: HTMLDialogElement) {
   };
 }
 
+let scrollUnlockQueued = false;
+/** iOS WKWebView 关闭原生 <dialog> 后偶发残留滚动锁：复位焦点并强制重算页面滚动区域。 */
+function unlockPageScroll() {
+  if (typeof document === 'undefined') return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body) active.blur();
+  const view = document.querySelector<HTMLElement>('.screen > .view');
+  if (!view) return;
+  const top = view.scrollTop;
+  view.style.overflowY = 'hidden';
+  void view.offsetHeight;
+  view.style.overflowY = '';
+  view.scrollTop = top;
+}
+function scheduleScrollUnlock() {
+  if (typeof window === 'undefined' || scrollUnlockQueued) return;
+  scrollUnlockQueued = true;
+  window.setTimeout(() => { scrollUnlockQueued = false; unlockPageScroll(); }, 0);
+}
+
 export function Sheet({ title, sub, children, close, showClose, className = '', decorated = true, dismissOnBackdrop = true, state }: {
   title: string; sub?: string; children: ReactNode; close?: () => void; showClose?: boolean; className?: string;
   decorated?: boolean; dismissOnBackdrop?: boolean; state?: string;
@@ -78,24 +98,29 @@ export function Sheet({ title, sub, children, close, showClose, className = '', 
   useLayoutEffect(() => {
     const node = dialog.current!;
     dialogPolyfill.registerDialog(node);
-    node.showModal();
+    if (!node.open) node.showModal();
     const releaseBack = handleAndroidDialogBack(node);
-    return () => { releaseBack?.(); if (node.open) node.close(); };
+    return () => { releaseBack?.(); if (node.open) node.close(); scheduleScrollUnlock(); };
   }, []);
+  function dismiss() {
+    const node = dialog.current;
+    if (node?.open) node.close();
+    scheduleScrollUnlock();
+    close?.();
+  }
   const sheet = <dialog className={'app-dialog scrim' + (className.includes('cmd-sheet') ? ' cmd-scrim' : '')}
-    ref={dialog} aria-labelledby={id} onCancel={e => { e.preventDefault(); e.stopPropagation(); close?.(); }} onClick={e => { if (dismissOnBackdrop && e.target === e.currentTarget) close?.(); }}>
+    ref={dialog} aria-labelledby={id} onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }} onClick={e => { if (dismissOnBackdrop && e.target === e.currentTarget) dismiss(); }}>
     <section className={'sheet ' + className} data-step={state}>
       {decorated && <div className="grabber" />}
       {showClose && close ? <header className="sheet-heading"><div>
         <h2 id={id}>{title}</h2>{sub && <div className="sub">{sub}</div>}
-      </div><button type="button" className="iconbtn" aria-label="关闭" onClick={close}><Icon name="x" size={20} /></button></header> : <>
+      </div><button type="button" className="iconbtn" aria-label="关闭" onClick={dismiss}><Icon name="x" size={20} /></button></header> : <>
         <h2 id={id} className={decorated ? '' : 'sr-only'}>{title}</h2>{sub && <div className="sub">{sub}</div>}
       </>}{children}
     </section>
   </dialog>;
-  // A polyfilled modal needs to sit outside the screen's scrolling and stacking contexts.
-  return typeof HTMLDialogElement === 'undefined' || typeof HTMLDialogElement.prototype.showModal !== 'function'
-    ? createPortal(sheet, document.body) : sheet;
+  // 原生 dialog 与 polyfill 一样统一挂到 body：脱离页面滚动容器与堆叠上下文，避免 iOS 关闭后残留滚动锁。
+  return typeof document === 'undefined' ? sheet : createPortal(sheet, document.body);
 }
 export function SheetButtons({ cancel, action, label, cancelLabel = '取消', disabled, danger }: {
   cancel: () => void; action: () => void; label: string; cancelLabel?: string; disabled?: boolean; danger?: boolean;
