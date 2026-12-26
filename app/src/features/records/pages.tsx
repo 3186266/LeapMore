@@ -14,7 +14,7 @@ import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
-import { enrichTrackerTrip, trackReadingsOf } from '../../data/cloud/trackerTrips';
+import { enrichTrackerTrip, trackReadingsOf, trackerTemperatureSeries } from '../../data/cloud/trackerTrips';
 import { readTrackerConfig, saveTrackerConfig, TrackerClient } from '../../data/cloud/TrackerClient';
 import { defaultRecordSource, useSetting } from '../../data/preferences';
 import { demoActiveCharge, demoActiveTrip } from '../../data/demo';
@@ -639,7 +639,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     networkMode: 'offlineFirst',
     enabled: m.canSee('mileage') && showRoute && !!haId && m.ha.connected && !!m.ha.vin, staleTime: 5 * 60_000,
     refetchInterval: active ? 30_000 : false });
-  const temperatures = useRecordTemperatures(trip, active);
+  const recordedTemperatures = useRecordTemperatures(trip, active);
   const trkTripId = trip?.id.startsWith('trk-') ? trip.id.slice(4) : '';
   const trkPoints = useQuery({
     queryKey: ['tracker', 'points', trkTripId],
@@ -648,6 +648,11 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     queryFn: () => m.tracker.tripPoints(trkTripId),
   });
   const cloudTrack = useMemo(() => trkPoints.data ? trackReadingsOf(trkPoints.data) : undefined, [trkPoints.data]);
+  // 轨迹服务轨迹点自带温度字段：有电池最低温用电池最低温，缺失时用 interior_temp_c 展示车内温度轨道。
+  const trackerTemp = useMemo(() => trackerTemperatureSeries(trkPoints.data), [trkPoints.data]);
+  const useTrackerTemp = recordedTemperatures.length === 0 && trackerTemp.samples.length > 0;
+  const temperatures = useTrackerTemp ? trackerTemp.samples : recordedTemperatures;
+  const temperatureLabel = useTrackerTemp ? trackerTemp.label : '电池最低温';
   // 轨迹服务行程：用轨迹点电压/电流补算耗电，用起止 SOC 推算表显续航与续航达成率。
   const detailTrip = useMemo(() => trip ? enrichTrackerTrip(trip, {
     points: trkPoints.data, live: m.tracker.snapshot, capacityKwh: m.energySettings.capacityKwh,
@@ -699,7 +704,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       ]} />
       {detailTrip ? <MoreTripMetrics trip={detailTrip} samples={samples}>{routeDetails}</MoreTripMetrics> : routeDetails}
       </div>
-      {trip && <Timeline title="行程采样" unit="km/h" temperatures={temperatures} samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}
+      {trip && <Timeline title="行程采样" unit="km/h" temperatures={temperatures} temperatureLabel={temperatureLabel} samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}
       {trip?.source === 'live' && detailTrip?.energyKwh === null && (m.energySettings.capacityKwh === null ?
         <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <Link className="link" to="/vehicle-manage?setting=energy">设置容量</Link></Hint> :
         <Hint>需要记录到行程起止电量下降才能估算耗电。</Hint>)}

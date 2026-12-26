@@ -131,8 +131,10 @@ function SampleLane({ lane, x, at, reading, maxGap }: {
   </div>;
 }
 
-export function Timeline({ title, unit, samples, primarySamples = samples, temperatures, selectedAt, onSelect, details, maxGap = tripSampleGap }: {
+export function Timeline({ title, unit, samples, primarySamples = samples, temperatures, temperatureLabel = '电池最低温', selectedAt, onSelect, details, maxGap = tripSampleGap }: {
   title: string; unit: 'km/h' | 'kW'; samples: MetricSample[]; primarySamples?: MetricSample[]; temperatures?: MetricSample[];
+  /** 温度轨道标题：轨迹服务未回传电池最低温时用「车内温度」展示真实采样。 */
+  temperatureLabel?: string;
   selectedAt: number | null; onSelect: (at: number) => void; details?: SampleDetail[]; maxGap?: number;
 }) {
   const temperature = temperatures ?? emptySeries;
@@ -166,10 +168,10 @@ export function Timeline({ title, unit, samples, primarySamples = samples, tempe
         field: 'value', low: 0, high: axisStep(Math.max(1, peak)) * divisions, available: Number.isFinite(peak) },
       { key: 'soc', label: '电量 SOC', unit: '%', color: 'var(--success)', points: samples,
         field: 'soc', low: socBottom, high: detailSoc ? socBottom + 20 : 100, available: Number.isFinite(minSoc) },
-      { key: 'temp', label: '电池最低温', unit: '°C', color: 'var(--sample-temp)', points: temperature, field: 'value',
+      { key: 'temp', label: temperatureLabel, unit: '°C', color: 'var(--sample-temp)', points: temperature, field: 'value',
         low: tempBottom, high: Math.max(tempBottom + 2 * tempStep, Math.ceil((maxTemp + .25) / tempStep) * tempStep), available: Number.isFinite(minTemp) },
     ];
-  }, [samples, primarySamples, temperature, unit]);
+  }, [samples, primarySamples, temperature, temperatureLabel, unit]);
   const index = selectedAt === null ? -1 : timeline.findIndex(row => row.at === selectedAt);
   const current = timeline[index];
   const readings = { primary: current?.sample?.value, soc: current?.sample?.soc, temp: current?.temp };

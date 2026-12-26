@@ -8,7 +8,7 @@
  *   track_points: trip_id, ts_ms, lat, lon, speed_kmh, soc, mileage_km, gear, coord_system, ...
  *   live_vehicle: ts_ms, lat, lon, coord_system, location_name, soc, remaining_range_km, speed_kmh, ...
  */
-import type { Point, TrackSample, Trip } from '../ha/measurements';
+import type { MetricSample, Point, TrackSample, Trip } from '../ha/measurements';
 import type { TripSummary } from '../types';
 
 const validLat = (value: number | null): value is number => value !== null && Number.isFinite(value) && Math.abs(value) <= 90 && value !== 0;
@@ -390,8 +390,44 @@ export function enrichTrackerTrip(trip: Trip, options: TrackerEnrichOptions = {}
   }
   const distance = trip.distanceKm;
   const efficiency = energy !== null && distance !== null && distance > 0.1 ? energy / distance * 100 : trip.efficiency;
-  if (energy === trip.energyKwh && rangeStart === trip.rangeStartKm && rangeEnd === trip.rangeEndKm && efficiency === trip.efficiency) return trip;
-  return { ...trip, energyKwh: energy, efficiency, rangeStartKm: rangeStart, rangeEndKm: rangeEnd, rangeComparable };
+  const batteryTemperatures = batteryTemperaturesOf(options.points ?? []);
+  const hasBatteryTemperatures = batteryTemperatures.length > 0;
+  if (energy === trip.energyKwh && rangeStart === trip.rangeStartKm && rangeEnd === trip.rangeEndKm
+    && efficiency === trip.efficiency && (!hasBatteryTemperatures || trip.batteryTemperatures?.length)) return trip;
+  return {
+    ...trip, energyKwh: energy, efficiency, rangeStartKm: rangeStart, rangeEndKm: rangeEnd, rangeComparable,
+    ...(hasBatteryTemperatures && !trip.batteryTemperatures?.length ? { batteryTemperatures } : {}),
+  };
+}
+
+/** 轨迹点电池最低温采样（服务端上报了 battery_temp_c 时才有值）。 */
+export function batteryTemperaturesOf(points: TrackerPoint[]): MetricSample[] {
+  return points
+    .filter(point => point.at > 0 && point.batteryTempC !== null)
+    .slice()
+    .sort((a, b) => a.at - b.at)
+    .map(point => ({ at: point.at, value: point.batteryTempC }));
+}
+
+/** 轨迹点车内温度采样（battery_temp_c 缺失时的替代温度曲线，数据来自 interior_temp_c）。 */
+export function cabinTemperaturesOf(points: TrackerPoint[]): MetricSample[] {
+  return points
+    .filter(point => point.at > 0 && point.interiorTempC !== null)
+    .slice()
+    .sort((a, b) => a.at - b.at)
+    .map(point => ({ at: point.at, value: point.interiorTempC }));
+}
+
+/**
+ * 轨迹服务行程的温度曲线：优先电池最低温；轨迹服务未回传电池温度时退回车内温度，
+ * 避免时间轴温度轨道一直显示「暂无采样」。
+ */
+export function trackerTemperatureSeries(points: TrackerPoint[] | undefined): { samples: MetricSample[]; label: string } {
+  const battery = batteryTemperaturesOf(points ?? []);
+  if (battery.length) return { samples: battery, label: '电池最低温' };
+  const cabin = cabinTemperaturesOf(points ?? []);
+  if (cabin.length) return { samples: cabin, label: '车内温度' };
+  return { samples: [], label: '电池最低温' };
 }
 
 export function trackerTripOf(trip: TrackerTrip, points: TrackerPoint[] = []): Trip {
