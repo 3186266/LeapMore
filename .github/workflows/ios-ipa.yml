@@ -35,7 +35,8 @@ jobs:
           want="${{ inputs.xcode }}"
           echo "installed Xcode:"
           ls -1d /Applications/Xcode*.app 2>/dev/null || true
-          current=$(xcodebuild -version | awk '/Xcode/ {print $2; exit}')
+          xcode_info="$(xcodebuild -version 2>&1 || true)"
+          current=$(printf '%s\n' "$xcode_info" | awk '/Xcode/ {print $2; exit}')
           echo "default toolchain: Xcode $current at $(xcode-select -p)"
           # 显式指定版本时精确匹配 Xcode_<版本>.app（找不到再试 <版本>.0），不用前缀通配，
           # 避免 "26.0" 误命中其它版本；只接受 26.x，旧工具链缺 iOS 26 SDK 符号。

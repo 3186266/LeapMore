@@ -156,6 +156,7 @@ export function Mine() {
       <RowLink icon="shield" title="车辆保养" sub={careSummary} to="/mine/care" tone="green" />
     </section>
     <section className="v14-card v14-slim">
+      <RowLink icon="bluetooth" title="蓝牙数字钥匙" sub="靠近车辆，用手机蓝牙直接解锁 / 上锁" to="/digital-key" tone="blue" />
       <RowLink icon="gear" title="车辆管理" sub="车辆信息、共享授权与操作密码" to="/vehicle-manage" tone="amber" />
     </section>
     <section className="v14-card">

@@ -559,7 +559,8 @@ function useModel(widgetControl: boolean) {
 
   return {
     mode, booted, vehicle, vehicles, vehicleId, setVehicleId, name, source, selectRecordSource, usesPhone, usesHA, theme, setTheme, themeAccent, setThemeAccent,
-    profileScope, autoCheckIn, readVehicleReport, localVehicleName, accountMaskedPhone: cloud?.account.maskedPhone,
+    profileScope, autoCheckIn, cloudAccountId: cloud?.account.userId ?? '', cloudDeviceId: cloud?.deviceId ?? '',
+    readVehicleReport, localVehicleName, accountMaskedPhone: cloud?.account.maskedPhone,
     colorScheme, systemColorScheme: preferredTheme, tariff, baseTariff, setTariff,
     batteryPacks, energySettings, powertrainInfo, rangeSource: range.source, rangeReadings: ranges,
     shouldGuideBatterySetup: (car: Vehicle) =>

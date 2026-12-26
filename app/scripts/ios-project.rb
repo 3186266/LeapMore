@@ -18,7 +18,7 @@ def add_source(group, target, path)
 end
 
 shared_widget_sources = %w[VehicleActionIntent.swift LeapWidgetStorage.swift QuickVehicleIntent.swift DirectQuickRuntime.swift]
-(%w[LeapPlugins.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift] + shared_widget_sources).each do |name|
+(%w[LeapPlugins.swift LeapBlePlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift] + shared_widget_sources).each do |name|
   FileUtils.cp(File.join(native, name), File.join(project_root, 'App'))
   add_source(app_group, main, name)
 end
@@ -42,10 +42,12 @@ info['UIRequiresFullScreen'] = true
 info['CFBundleURLTypes'] = [{ 'CFBundleURLName' => 'com.leapmore.app', 'CFBundleURLSchemes' => ['com.leapmore.app'] }]
 info['NSLocalNetworkUsageDescription'] = '读取你在本地网络中配置的 Home Assistant 车况和记录。'
 info['NSFaceIDUsageDescription'] = '验证身份以使用本机保存的车辆操作密码。'
+info['NSBluetoothAlwaysUsageDescription'] = '使用蓝牙数字钥匙连接车辆，进行近场解锁与锁车。'
+info['NSBluetoothPeripheralUsageDescription'] = '使用蓝牙数字钥匙连接车辆，进行近场解锁与锁车。'
 info.delete('NSLocationWhenInUseUsageDescription')
 info.delete('NSLocationAlwaysAndWhenInUseUsageDescription')
 background_modes = (info['UIBackgroundModes'] || []) - ['location']
-info['UIBackgroundModes'] = background_modes | ['processing']
+info['UIBackgroundModes'] = background_modes | ['processing', 'bluetooth-central']
 info['BGTaskSchedulerPermittedIdentifiers'] = (info['BGTaskSchedulerPermittedIdentifiers'] || []) | ['$(PRODUCT_BUNDLE_IDENTIFIER).trip.manual', '$(PRODUCT_BUNDLE_IDENTIFIER).trip.*']
 # 自建轨迹服务默认是公网 IP + 端口（http://43.226.44.69:7860），ATS 需要放开明文 HTTP；
 # 用户也可能在 App 内改填其他 http 地址，因此允许任意明文加载（仅自用巨魔分发）。

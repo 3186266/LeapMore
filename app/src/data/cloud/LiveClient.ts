@@ -22,6 +22,7 @@ import { hasT03Telemetry, normalizeT03, t03Timestamp } from './t03';
 import { allowsPreparationContent, applyPreparationEdit, permitsCommand, readPreparationPlans } from './preparation';
 import { allowsPreheat, preheatCommandId, preparePreheatEdit, readPreheatEntries } from './preheat';
 import { carPictureFromPackage } from './carPicture';
+import type { DigitalKeyCertificate } from '../digitalKey/crypto';
 
 const REGION = 'CN';
 const LANGUAGE = 'zh-CN';
@@ -1034,6 +1035,75 @@ export class LiveVehicleClient implements VehicleClient {
       if (data.list.length === 0 || (total !== null ? received >= total : data.list.length < (num(data.pageSize) ?? request.pageSize))) break;
     }
     return [...charges.values()].sort((a, b) => b.startedAt - a.startedAt);
+  }
+  private legacyHeaders(): Record<string, string> {
+    return {
+      'User-Agent': 'okhttp/4.9.3',
+      APPPlatform: 'Android',
+      APPVersion: APP_VERSION,
+      APPImei: this.deviceId,
+      'C-VERSIONS': 'APP',
+      'XFX-CDN-VRS': 'v4',
+      'XFX-CDN-CROSS-NODE': this.account.token,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+  }
+  private legacyForm(business: Record<string, string>): Record<string, string> {
+    const form: Record<string, string> = {
+      ...business,
+      timespan: String(Date.now()),
+      nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000),
+      deviceID: this.deviceId,
+    };
+    form.signStr = md5(sortAndConcat({ ...form, token: this.account.token })).slice(8, 24);
+    return form;
+  }
+  /** 同步云端蓝牙数字钥匙证书（对应零跑 App 的 syncBluetoothKeys）。 */
+  async syncDigitalKeyCertificate(vehicleId: string, timeoutMs = 20_000): Promise<DigitalKeyCertificate> {
+    const vehicle = this.vehiclesById.get(vehicleId) ?? (await this.getVehicles()).find(item => item.id === vehicleId);
+    if (!vehicle || !vehicle.vin) throw new RemoteCommandError('没有找到当前车辆。');
+    const vin = vehicle.vin;
+    const base = await this.appointmentOrigin(vehicle, timeoutMs);
+    const form = this.legacyForm({ vin });
+    const response = await requestJson('POST', base + '/carownerservice/v3/api/bluetoothkey/combine/syncBluetoothKeys', {
+      headers: this.legacyHeaders(), body: new URLSearchParams(form).toString(), timeoutMs,
+    });
+    const code = num(response.code ?? response.result);
+    if (cloudAuthErrors.has(code ?? num(response._status) ?? 0)) throw new CloudSessionExpired();
+    if (Number(response._status) >= 400 || response._raw || (code !== null && code !== 0 && code !== 200)) {
+      throw new RemoteCommandError('云端暂未下发蓝牙钥匙证书，请确认账号已开通数字钥匙并稍后再试。');
+    }
+    const data = record(response.data);
+    const nested = record(data.bluetoothKey);
+    const key = Object.keys(nested).length ? nested : data;
+    const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+    const ecdhPublicKey = text(key.ecdhPublicKey);
+    const passwordCard = text(key.passwordCard);
+    const plainText = text(key.plainText);
+    const signResult = text(key.signResult);
+    if (!ecdhPublicKey || !passwordCard || !plainText || !signResult) {
+      throw new RemoteCommandError('云端蓝牙钥匙响应缺少证书字段，请稍后再试。');
+    }
+    const keyType = Number(key.keyType ?? 0) === 1 ? 1 : 0;
+    return { vin, ecdhPublicKey, keyType, passwordCard, plainText, signResult, fetchedAt: Date.now() };
+  }
+  /** 上报蓝牙解闭锁记录（失败不影响本地流程）。 */
+  async uploadDigitalKeyRecord(vehicleId: string, locked: boolean): Promise<boolean> {
+    const vehicle = this.vehiclesById.get(vehicleId) ?? (await this.getVehicles()).find(item => item.id === vehicleId);
+    if (!vehicle || !vehicle.vin) return false;
+    const records = JSON.stringify({
+      devType: 'Android',
+      list: [{
+        optDesc: locked ? '0' : '1', optResult: '0', optTime: String(Date.now()),
+        optType: '1', sendType: '4', vin: vehicle.vin,
+      }],
+    });
+    const form = this.legacyForm({ records });
+    const response = await requestJson('POST', CAR_BASE + '/carownerservice/v3/api/bluetoothkey/uploadRecords', {
+      headers: this.legacyHeaders(), body: new URLSearchParams(form).toString(), timeoutMs: 10_000,
+    });
+    const code = num(response.code ?? response.result);
+    return !response._raw && Number(response._status) < 400 && (code === 0 || code === 200);
   }
 }
 

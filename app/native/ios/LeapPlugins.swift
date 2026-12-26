@@ -20,6 +20,7 @@ final class LeapBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LeapSettingsPlugin())
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
+        bridge?.registerPluginInstance(LeapBlePlugin())
         if #available(iOS 26.0, *) { bridge?.registerPluginInstance(LeapTripPlugin()) }
     }
 }
