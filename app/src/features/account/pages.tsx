@@ -19,7 +19,7 @@ export const grantsList = [
   ['location', 'locate', '车辆定位', '车辆位置与驻车照片'],
   ['mileage', 'chart', '里程能耗', '查看车辆里程和能耗'],
 ] as const;
-export const disclaimer = 'LeapMore 是免费提供的非官方工具，与零跑汽车无隶属关系。车况来自你授权的数据源，历史记录存于本机。';
+export const disclaimer = 'LeapMore 是免费提供的非官方工具，与零跑汽车无隶属关系。车况来自你授权的零跑账号，历史记录来自你填写的自建轨迹服务。';
 export function Login() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -96,7 +96,6 @@ export function Login() {
     <div className="login-alternatives">
       <Link className="link" to="/states">故障诊断与导出</Link>
       <button className="link" disabled={busy === 'login'} onClick={() => { model.chooseMode('demo'); navigate('/vehicles', { replace: true }); }}>使用演示账号</button>
-      <button className="link" disabled={busy === 'login'} onClick={() => { model.chooseMode('ha'); navigate('/ha'); }}>连接 Home Assistant</button>
       {canResume && !(model.mode === 'cloud' && model.expired) && <button className="link" disabled={busy === 'login'} onClick={() => void resumeCloud()}>继续使用已登录账号</button>}
     </div>
     {(pathname === '/welcome' || terms) && <Sheet title={terms ? '用户协议与隐私说明' : '欢迎使用 LeapMore'} close={terms ? () => setTerms(false) : undefined}>
@@ -123,7 +122,7 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
   const [settings, setSettings] = useSearchParams();
   const menu = model.vehicles;
   const selected = menu.some(vehicle => vehicle.id === selection) ? selection : model.vehicle?.id ?? menu[0]?.id;
-  const canEditEnergy = manage && model.mode !== 'ha' && model.canSee('mileage');
+  const canEditEnergy = manage && model.canSee('mileage');
   const capacitySetup = !manage && settings.get('setting') === 'capacity' && model.vehicle;
   const enterHome = () => navigate('/home', { replace: true });
   function enterVehicle() {

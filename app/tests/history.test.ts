@@ -6,9 +6,14 @@ test('HA opening sensors distinguish a closed component from missing data', () =
   assert.deepEqual(['open', 'closed', 'on', 'off', '100', '0', 'unavailable'].map(openingOf),
     [true, false, true, false, true, false, null]);
 });
-import { mergeSamples } from '../src/data/ha/history.ts';
-import type { Archive } from '../src/data/ha/archive.ts';
-import type { Sample } from '../src/data/ha/schema.ts';
+import type { Archive, Sample } from '../src/data/ha/measurements.ts';
+function mergeSamples(existing: Sample[], incoming: Sample[], since: number) {
+  const merged = new Map<string, Sample>();
+  for (const sample of [...existing, ...incoming]) {
+    if (sample.at >= since) merged.set(JSON.stringify([sample.entity, sample.at, sample.state, sample.attrs]), sample);
+  }
+  return [...merged.values()].sort((a, b) => a.at - b.at);
+}
 
 const today = new Date(2026, 10, 23, 9).getTime();
 const at = (minutes: number) => today + minutes * 60_000;

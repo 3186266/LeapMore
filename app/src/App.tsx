@@ -10,7 +10,6 @@ import { VehicleSurfaces } from './features/appearance/VehicleSurfaces';
 import { VehicleVisualProvider } from './features/appearance/VehicleModel';
 import { ChargeDetail, RecordsPage, RecordsSource, TripDetail } from './features/records/pages';
 import { EnergyPage } from './features/records/Energy';
-import { HAConnect } from './features/records/HA';
 import { AppUpdateProvider } from './features/settings/AppUpdates';
 import { AmapSettings, AppAppearance, BackgroundGuide, Experiments, Mine, OperationPin, States } from './features/settings/pages';
 import { CarePage } from './features/settings/CarePage';
@@ -105,16 +104,15 @@ function NativeLinks() {
   return null;
 }
 
-function SessionExpiredPrompt({ account }: { account: 'cloud' | 'ha' }) {
+function SessionExpiredPrompt() {
   const navigate = useNavigate();
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
-  const ha = account === 'ha';
-  return <Sheet title={ha ? 'Home Assistant 登录已失效' : '零跑账号登录已失效'} close={() => setDismissed(true)}>
-    <p className="confirm-desc">{ha ? '重新授权后可以继续同步行程和充电记录。' : '请重新登录零跑账号，继续查看车况和使用车辆控制。'}</p>
+  return <Sheet title="零跑账号登录已失效" close={() => setDismissed(true)}>
+    <p className="confirm-desc">请重新登录零跑账号，继续查看车况和使用车辆控制。</p>
     <SheetButtons cancelLabel="稍后" cancel={() => setDismissed(true)} label="重新登录" action={() => {
       setDismissed(true);
-      navigate(ha ? '/ha' : '/login', { replace: true });
+      navigate('/login', { replace: true });
     }} />
   </Sheet>;
 }
@@ -132,15 +130,14 @@ function Screen() {
   const compact = useSyncExternalStore(watchSize, compactSize);
   const tab = tabs.findIndex(t => t[0] === path);
   const preview = import.meta.env.DEV && new URLSearchParams(location.search).has('preview') && path === '/widgets';
-  const authRoutes = ['/welcome', '/login', '/subaccount', '/ha'];
+  const authRoutes = ['/welcome', '/login', '/subaccount'];
   const publicRoutes = [...authRoutes, '/vehicle-access', '/states'];
   const main = m.booted && !m.expired && m.vehicle && tab >= 0;
   const atAppearance = path === '/appearance';
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
   const homeKey = m.booted && !m.expired && m.mode && m.vehicle ? JSON.stringify([m.mode, m.cloudKey, m.vehicle.id]) : '';
-  const expiredAccount = m.expired ? 'cloud' :
-    m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
-  const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.ha.config?.url, m.ha.vin]) : homeKey);
+  const expiredAccount = m.expired ? 'cloud' : null;
+  const energyKey = homeKey;
   const [openedEnergy, setOpenedEnergy] = useState('');
   useEffect(() => { if (atEnergy || !energyKey) setOpenedEnergy(energyKey); }, [atEnergy, energyKey]);
   const energyScroll = useRef({ key: '', top: 0 });
@@ -193,8 +190,6 @@ function Screen() {
         <Route path="/charges/:id" element={<ChargeDetail />} />
         <Route path="/records-source" element={<RecordsSource />} />
         <Route path="/energy" element={null} />
-        <Route path="/ha" element={<HAConnect />} />
-        <Route path="/ha-mapping" element={<Navigate to="/ha" replace />} />
         <Route path="/mine" element={<Mine />} />
         <Route path="/mine/experiments" element={<Experiments />} />
         <Route path="/mine/appearance" element={<AppAppearance />} />
@@ -218,7 +213,7 @@ function Screen() {
     {main && <SlidingSelector nav concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0]); }}
       optionLabels={tabs.map(([, label]) => label)} options={tabs.map(([, , icon]) => <Icon name={icon} size={23} />)} />}
     {m.toast && <div className="toast app-toast" role="status">{m.toast}</div>}
-    {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.ha.config?.url : 'cloud:' + m.profileScope} account={expiredAccount} />}
+    {m.booted && expiredAccount && <SessionExpiredPrompt key={'cloud:' + m.profileScope} />}
   </div>;
 }
 /** 全局桥接：让蓝牙数字钥匙在任意页面/后台保持已配置状态，并在已开启 T03 自动感应时持续工作。 */

@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { useSetting } from '../../data/preferences';
-import { haEnergy } from '../../data/ha/ledger';
 import type { EnergyDay } from '../../data/types';
 import { localDay, numberOf } from '../../data/ha/measurements';
 import { periodStart } from '../../data/recordPeriod';
@@ -115,10 +114,6 @@ export function EnergyPage({ active }: { active: boolean }) {
   const useCloud = mileage && !!m.client;
   const cloud = useQuery({ queryKey: ['cloud', 'energy', m.cloudKey, days], queryFn: ({ signal }) => m.client!.getEnergy(m.vehicleId, days, signal),
     enabled: active && useCloud, retry: false, staleTime: 5 * 60_000 });
-  const history = useQuery({ queryKey: ['ha', 'energy', m.ha.config?.url, m.ha.vin, 31],
-    queryFn: ({ signal }) => haEnergy(m.ha.config!, m.ha.vin, 31, signal),
-    enabled: active && mileage && m.usesHA && m.ha.connected && !!m.ha.vin,
-    retry: false, staleTime: 120_000, refetchInterval: query => query.state.data?.pending ? 60_000 : false });
   const facts = useQuery({
     queryKey: ['cloud', 'energy-facts', m.cloudKey, m.current.powertrain],
     enabled: active && useCloud,
@@ -147,14 +142,13 @@ export function EnergyPage({ active }: { active: boolean }) {
     }
     return { byDay, energy };
   }, [m.records.trips]);
-  const haDays = new Map(mileage && m.ha.vin ? history.data?.daily.map(row => [row.day, row]) : []);
   const officialMonth = new Map(summary.data?.daily.map(row => [row.day, row.km]));
   const cloudDays = new Map(useCloud ? cloud.data?.map(row => [row.day, row]) : []);
   // 以完整月份填充仪表卡。切换趋势图的周/月只改变图表窗口。
   const baseDays = fallback.map(row => {
-    const ha = haDays.get(row.day), trip = tripTotals.byDay.get(row.day);
-    const km = officialMonth.get(row.day) ?? ha?.km ?? row.km ?? trip?.km ?? null;
-    const kwh = ha?.kwh ?? row.kwh ?? trip?.kwh ?? null;
+    const trip = tripTotals.byDay.get(row.day);
+    const km = officialMonth.get(row.day) ?? row.km ?? trip?.km ?? null;
+    const kwh = row.kwh ?? trip?.kwh ?? null;
     return { ...row, km, kwh };
   });
   const rows = baseDays.map(row => {
@@ -169,10 +163,9 @@ export function EnergyPage({ active }: { active: boolean }) {
   const monthRows = baseDays.filter(r => r.day >= monthStart && r.km !== null);
   const monthMax = monthRows.reduce((highest, row) => Math.max(highest, row.km!), 1);
   const monthKm = summary.data?.monthKm ?? (monthRows.length ? monthRows.reduce((sum, row) => sum + row.km!, 0) : null);
-  const haReading = m.usesHA && mileage ? m.ha.currentReading : undefined;
-  const lifetimeKwh = m.simulated ? 1741.6 : summary.data?.totalEnergy ?? numberOf(haReading?.used);
-  const lifetimeDays = m.simulated ? 436 : summary.data?.deliveryDays ?? numberOf(haReading?.deliveryDays);
-  const lifetimeKm = summary.data?.totalKm ?? m.current.odometer ?? numberOf(haReading?.odometer);
+  const lifetimeKwh = m.simulated ? 1741.6 : summary.data?.totalEnergy ?? null;
+  const lifetimeDays = m.simulated ? 436 : summary.data?.deliveryDays ?? null;
+  const lifetimeKm = summary.data?.totalKm ?? m.current.odometer ?? null;
   const recordedKwh = tripTotals.energy;
   const fuel = m.current.powertrain === 'reev';
   const labelFor = (key: Card) => key === 'efficiency' && fuel ? '平均油耗' : labels[key];
@@ -183,7 +176,7 @@ export function EnergyPage({ active }: { active: boolean }) {
     setCards(next);
   }
   const page = useCardReorder(active && editing, move);
-  const breakdown = m.mode === 'ha' ? history.data?.breakdown : facts.data?.breakdown;
+  const breakdown = facts.data?.breakdown;
   const parts = [
     ['驱动', m.simulated ? 86.9 : breakdown?.drive ?? null, 'var(--accent)'],
     ['空调', m.simulated ? 8.6 : breakdown?.climate ?? null, 'var(--success)'],
@@ -193,12 +186,12 @@ export function EnergyPage({ active }: { active: boolean }) {
   const revealBreakdown = useChartReveal(active && mileage && cards.includes('breakdown'), total !== null && total > 0);
   function content(key: Card) {
     if (key === 'cost') return <ExpenseCard active={active} />;
-    if (key === 'trend') return <Trend active={active} days={days} setDays={setDays} rows={rows.slice(-days)} loading={cloud.isFetching || history.isFetching} />;
+    if (key === 'trend') return <Trend active={active} days={days} setDays={setDays} rows={rows.slice(-days)} loading={cloud.isFetching} />;
     if (key === 'weekKm') return <MetricCard icon="route" label={labels[key]} reading={value(weeklyKm.length ? sumKm(weeklyKm) : null, 1)} unit="km" />;
     if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} reading={value(fuel ? m.simulated ? 6.8 : facts.data?.fuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'} />;
     if (key === 'rank') return <MetricCard icon="trophy" label="近 6 周排名" reading={percentile ? '超过 ' + percentile : '—'}
       note={m.simulated || rank.data?.efficiency != null ? (m.simulated ? '14.6' : value(rank.data?.efficiency, 1)) + ' kWh/100km' :
-        rank.isFetching ? '正在读取排名…' : m.mode === 'ha' ? '请登录零跑账号查看排名。' : '暂无排名数据'} />;
+        rank.isFetching ? '正在读取排名…' : '暂无排名数据'} />;
     if (key === 'totalDays') return <MetricCard icon="calendar" label={labels[key]} reading={value(lifetimeDays)} unit="天" />;
     if (key === 'totalKm') return <MetricCard icon="gauge" label={labels[key]} reading={value(lifetimeKm)} unit="km" />;
     if (key === 'totalKwh') return <MetricCard icon="battery" label={labels[key]} reading={value(lifetimeKwh ?? recordedKwh, 1)} unit="kWh"

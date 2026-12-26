@@ -7,7 +7,6 @@ import { permitsCommand, preparationContent, allowsPreparationContent } from '..
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { widgetBridge } from '../../platform/widgets';
 import { Capacitor } from '@capacitor/core';
-import { applyRecordingShortcut, supportsManualTrips, usePendingRecordingShortcut } from '../../platform/iosTrip';
 import { loadPreparationPresets, presetSummary } from './PreparationPresets';
 import { useVehicleControls } from './controls';
 
@@ -65,26 +64,6 @@ export function PublishQuickControls() {
   }));
   const payload = JSON.stringify({ targets, tiles });
   useEffect(() => { if (m.booted) void widgetBridge.publishQuick(JSON.parse(payload)); }, [payload, m.booted]);
-  const request = usePendingRecordingShortcut();
-  const handled = useRef('');
-  useEffect(() => {
-    if (!request || handled.current === request.id || !m.booted) return;
-    const car = cars.find(car => car.id === request.target);
-    const recorder = m.manualTrip;
-    let issue: string | undefined;
-    if (!car) issue = '绑定的车辆已不可用，请重新选择车辆';
-    else if (car.car.id !== m.vehicleId) { m.setVehicleId(car.car.id); return; }
-    else if (!m.usesPhone) issue = '请先在记录数据源中启用手机记录';
-    else if (!m.grants.mileage || !recorder.available) issue = '当前账号没有这辆车的记录权限';
-    else if (recorder.busy || !recorder.state && !recorder.issue) return;
-    else if (!recorder.state) issue = recorder.issue;
-    else if (recorder.active && recorder.state.vehicleId !== car.car.id) issue = '正在记录另一辆车，请先结束该车的记录';
-    handled.current = request.id;
-    const binding = 'binding' in recorder ? recorder.binding : undefined;
-    void applyRecordingShortcut(request, m.simulated, issue, binding).then(() => {
-      if ('setDemoRecording' in recorder) recorder.setDemoRecording(request.start);
-    }).catch(() => {}); // The native intent returns the error to Shortcuts.
-  }, [request, m, cars]);
   return null;
 }
 
@@ -111,7 +90,6 @@ export function QuickControlSettings() {
         icon={prepareSlot(slot) ? 'spark' : slot === 'find' ? 'carHorn' : slot === 'lock-only' ? 'doorLock' : slot.startsWith('window-') ? 'sideWindowOpen' : quickClimatePreset(slot)?.[1] ?? 'climateFan'}
         onClick={ios ? undefined : () => { setNotice(''); setParams({ slot }); }} />;
     })}</Section>)}
-    {ios && supportsManualTrips() && <Section title="手机记录"><Row icon="route" title="开始记录行程和充电" /><Row icon="route" title="结束记录行程和充电" /></Section>}
     <p className="tiny muted">{ios ? '快捷指令和控制中心使用绑定车辆的控车设置。' : '磁贴按绑定车辆的控车设置执行。'}选择「发送前不确认」并保存操作密码后，点击即发送。</p>
     {notice && <p role="status">{notice}</p>}
     {!ios && validSlot(editing) && <Sheet title={slots[editing]} close={() => setParams({}, { replace: true })} showClose>

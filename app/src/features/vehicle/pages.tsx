@@ -5,7 +5,6 @@ import { AppBar, Hint, Section, Seg, Sheet, clock, stamp, Switch, value } from '
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { chargeProgress, chargeTiming, shortMinutes } from '../../data/chargeTiming';
-import { ManualTripCard } from '../records/ManualTripCard';
 import { ControlNotice } from './commands';
 import { CabinHeatingRows, chargeLabels, useVehicleControls } from './controls';
 import { BatteryPreheat } from './BatteryPreheat';
@@ -171,7 +170,7 @@ export function ChargingPage() {
         aria-valuenow={Math.round(chargeProgress(current.soc, activeCharge?.socStart ?? null, targetSoc))}
         aria-label="本次充电进度"><span style={{ width: chargeProgress(current.soc, activeCharge?.socStart ?? null, targetSoc) + '%' }} /></div>}
       <div className="tiny muted charge-temperature">{temperature ? <>电池最低温 <b className="num">{value(temperature.celsius, 1)}°C</b>
-        {!simulated && <>（{temperature.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temperature.at)}）</>}
+        {!simulated && <>（车辆上报 {stamp(temperature.at)}）</>}
         {temperature.heating && ' · 上报时加热中'}</> : '电池温度暂无读数'}</div>
     </section>
     <button type="button" className="v14-banner" onClick={() => jump('charge-limit')}>
@@ -180,7 +179,6 @@ export function ChargingPage() {
       <span className="v14-banner-btn">去设置</span>
     </button>
     <ChargeRecordCard charge={latestCharge} />
-    <ManualTripCard charging />
     <div id="charge-limit" className="v14-anchor">
       <Section title="充电上限">
         <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}
@@ -217,7 +215,7 @@ export function ChargingPage() {
       <button type="button" className="v14-menu-row" onClick={() => jump('charge-limit')}><span><b>充电上限与健康充电</b><small>设置充电目标电量与电池保护</small></span><Icon name="chevron" size={15} /></button>
       <button type="button" className="v14-menu-row" onClick={() => jump('charge-schedule')}><span><b>预约充电</b><small>设置开始、结束时间与重复日期</small></span><Icon name="chevron" size={15} /></button>
       <Link className="v14-menu-row" to="/records?tab=charges" onClick={() => setMenu(false)}><span><b>全部充电记录</b><small>按时间查看历史充电与费用</small></span><Icon name="chevron" size={15} /></Link>
-      <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}><span><b>记录与数据源</b><small>云端充电记录、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
+      <Link className="v14-menu-row" to="/records-source" onClick={() => setMenu(false)}><span><b>轨迹服务</b><small>自建轨迹服务、电价与导出</small></span><Icon name="chevron" size={15} /></Link>
     </div>
   </Sheet>}
   </>;

@@ -1,7 +1,7 @@
 /**
  * 自建轨迹服务（lpauto-tracker）客户端。
  *
- * 服务端接口（Base URL 默认 http://43.226.44.69:7860，请求头 X-Tracker-Secret）：
+ * 服务端接口（Base URL 由用户在设置页填写，请求头 X-Tracker-Secret）：
  *   GET  /health                健康检查（免鉴权）
  *   GET  /api/status            会话 / 采集器 / 存储总状态
  *   GET  /api/sync/bootstrap    首屏同步包：行程列表 + 实时车况（limit ≤ 250）
@@ -14,8 +14,8 @@ import { readSetting, saveSetting } from '../localDatabase';
 import { requestJson } from './liveHttp';
 import type { AccountLogin, CarLogin } from './LiveClient';
 
-export const TRACKER_DEFAULT_URL = 'http://43.226.44.69:7860';
-export const TRACKER_DEFAULT_SECRET = 'OwHJ3IXjQlFrq74h8TPo';
+export const TRACKER_DEFAULT_URL = '';
+export const TRACKER_DEFAULT_SECRET = '';
 const CONFIG_KEY = 'tracker';
 
 export interface TrackerConfig {
@@ -59,12 +59,12 @@ function normalizeUrl(value: string): string {
 let cached: TrackerConfig | null = null;
 const listeners = new Set<() => void>();
 
-/** 读取轨迹服务配置（首次无配置时使用内置的自建服务地址与密钥）。返回稳定引用，可给 useSyncExternalStore 使用。 */
+/** 读取轨迹服务配置（无内置默认值，地址与密钥由用户自行填写并保存在本机）。返回稳定引用，可给 useSyncExternalStore 使用。 */
 export function readTrackerConfig(): TrackerConfig {
   if (!cached) {
     const saved = readSetting<Partial<TrackerConfig> | null>(CONFIG_KEY, null);
     cached = saved == null
-      ? { url: TRACKER_DEFAULT_URL, secret: TRACKER_DEFAULT_SECRET, autoSync: true }
+      ? { url: '', secret: '', autoSync: true }
       : { url: normalizeUrl(saved.url ?? ''), secret: String(saved.secret ?? '').trim(), autoSync: saved.autoSync !== false };
   }
   return cached;

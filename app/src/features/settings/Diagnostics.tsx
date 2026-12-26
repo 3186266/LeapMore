@@ -40,7 +40,7 @@ const iso = (at: number | undefined) => at ? new Date(at).toISOString() : 'unkno
 export function Diagnostics() {
   const m = useModelContext();
   const recording = m.mode === 'cloud' && !!m.cloudKey && hasBackgroundRecorder();
-  const eligible = m.usesPhone && !m.expired && m.grants.mileage;
+  const eligible = !m.expired && m.grants.mileage;
   const loginFailure = [readFailure(m.profileScope, 'sms'), readFailure(m.profileScope, 'login')]
     .filter(f => f != null).sort((a, b) => b.at.localeCompare(a.at))[0];
   const [search, setSearch] = useSearchParams();
@@ -109,9 +109,8 @@ export function Diagnostics() {
           rangeReadingsKm: JSON.stringify(m.rangeReadings ?? null),
           climateTargetC: String(m.current.climateTemp ?? 'unknown'),
         } : {}),
-        ...(recording ? { 'recording.source': m.source, 'recording.phoneEligible': String(eligible),
+        ...(recording ? { 'recording.source': 'tracker', 'recording.phoneEligible': String(eligible),
           'recording.mileageGranted': String(m.grants.mileage), ...recordingReportFields(await readRecordingReport(m.cloudKey)) } : {}),
-        ha: m.ha.expired ? 'expired' : m.ha.error ? 'error' : m.ha.connected ? 'connected' : 'disconnected',
         // 桌面卡片同步状态：写入端是否被系统拒绝（区分「主 App 写失败」和「扩展读不到」）。
         widgetPlugin: String(Capacitor.isPluginAvailable('LeapWidget')), widgetSyncIssue: readWidgetSyncIssue() || 'none',
         widgetSync: JSON.stringify(readWidgetSyncState()), widgetCar: JSON.stringify(readWidgetCarState()),

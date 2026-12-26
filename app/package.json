@@ -1,7 +1,7 @@
 {
   "name": "leapmore",
-  "version": "0.3.37",
-  "buildNumber": "52",
+  "version": "0.3.38",
+  "buildNumber": "53",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
@@ -14,8 +14,6 @@
     "test:browser": "node tests/browser-demo.mjs",
     "test:features": "node tests/browser-features.mjs",
     "test:session": "node tests/browser-local-session.mjs",
-    "test:ha": "node tests/browser-ha.mjs",
-    "mock:ha": "node tests/mock-ha.mjs",
     "native:android": "node scripts/native.mjs android",
     "native:ios": "node scripts/native.mjs ios",
     "package:ios": "pnpm native:ios && bash scripts/package-ios.sh",

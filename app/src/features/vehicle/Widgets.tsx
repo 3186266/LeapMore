@@ -181,10 +181,10 @@ export function PublishWidget() {
   // 真实快照要等控制态就绪再发：刚启动那几百毫秒 canLock/canControl 还是 false，
   // 一旦发出去，桌面按钮会被写成不可点的灰色并停在那张快照上（用户看到的就是「不能控车」）。
   // 占位快照不受这个限制——它本来就是用来告诉用户「会话失效/未绑车」的。
-  const controlReady = model.simulated || model.mode === 'ha' || model.scenario === 'offline' || model.controlStateReady;
+  const controlReady = model.simulated || model.scenario === 'offline' || model.controlStateReady;
   const summary = real && !controlReady ? null : real ?? placeholder;
   const serialized = JSON.stringify(summary);
-  const ready = model.booted && commands.demoControlsReady && (!!summary || model.simulated || model.mode === 'ha' || model.scenario === 'offline');
+  const ready = model.booted && commands.demoControlsReady && (!!summary || model.simulated || model.scenario === 'offline');
   useEffect(() => {
     if (!ready) return;
     const next = JSON.parse(serialized) as typeof summary;

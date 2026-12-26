@@ -91,9 +91,8 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
     });
   }, [recording, key, frameKey, location, saved, state, vehicle, manualTrips, nativeSampling, pollIntervalMs, observedAt, parking]);
 
-  // 云端官方充电记录属于历史数据，不依赖「手机记录」开关：即使记录来源关闭，
-  // 也拉取它用于「充电后行驶」、充电记录页与电耗统计。
-  const charges = useQuery({ queryKey: ['cloud', 'charges', key, location], enabled: readable && !!client, staleTime: chargeCacheTime, retry: false,
+  // 云端官方充电记录属于历史数据，不依赖采样开关：有登录会话就拉取，用于充电记录页与电耗统计。
+  const charges = useQuery({ queryKey: ['cloud', 'charges', key, location], enabled: !!key && !!client, staleTime: chargeCacheTime, retry: false,
     queryFn: async ({ signal }) => {
       const at = Date.now(), from = dayStart(at) - 89 * 86_400_000;
       const rows = await client!.getCharges(vehicle, signal, location).catch(error => {

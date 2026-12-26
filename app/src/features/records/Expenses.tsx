@@ -1,9 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { localDay } from '../../data/ha/measurements';
-import { haChargeSessions, haOlderChargeSessions } from '../../data/ha/ledger';
 import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
-import { combineCharges } from '../../data/combinedRecords';
 import { Seg } from '../../ui/components';
 import { useModelContext } from '../context';
 import { useDailyPlot } from './useDailyPlot';
@@ -11,28 +8,10 @@ import { useChartReveal } from './useChartReveal';
 
 export const costText = (cost: number | null) => cost === null ? '—' : '¥' + cost.toFixed(2);
 
-export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: number, visible = true) {
-  const { config, vin } = m.ha;
-  const useHA = visible && m.usesHA && m.canSee('mileage') && m.ha.connected && !!vin;
-  const recent = useQuery({
-    queryKey: ['ha', 'cost-charges', config?.url, vin],
-    queryFn: ({ signal }) => haChargeSessions(config!, vin, 31, signal),
-    enabled: useHA, retry: false, staleTime: 120_000,
-  });
-  const older = useQuery({
-    queryKey: ['ha', 'cost-archive', config?.url, vin],
-    queryFn: ({ signal }) => haOlderChargeSessions(config!, vin, signal),
-    enabled: useHA && days === 90, retry: false, staleTime: 120_000,
-  });
-  const charges = useMemo(() => {
-    if (!useHA || m.simulated) return m.records.charges;
-    const rows = [...new Map([...(days === 90 && older.data ? older.data.charges : []),
-      ...m.ha.records.charges, ...(recent.data ?? [])].map(charge => [charge.id, charge])).values()];
-    return combineCharges(m.cloudRecords.charges, rows).charges;
-  }, [days, useHA, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, recent.data, older.data]);
-  const partial = m.usesHA && useHA && (recent.isError ||
-    (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
-  return { charges, partial, loading: useHA && (recent.isFetching || days === 90 && older.isFetching) };
+export function useExpenseCharges(m: ReturnType<typeof useModelContext>, _days: number, _visible = true) {
+  // 已移除 HA 同步：充电费用直接使用当前记录（自建轨迹服务）的充电记录。
+  const charges = m.records.charges;
+  return { charges, partial: false, loading: m.chargesLoading };
 }
 
 export function ExpenseTotals({ totals, title }: { totals: ReturnType<typeof chargeCostTotals>; title?: string }) {

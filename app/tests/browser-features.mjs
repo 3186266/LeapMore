@@ -563,14 +563,8 @@ try {
   // The iOS build exposes the same Capacitor platform name to the shared UI.
   await b.run("window.Capacitor.getPlatform = () => 'ios'");
   await route('/records-source');
-  await click('查看 iPhone 后台记录指南');
-  await match(/iPhone 记录方式/);
+  await match(/轨迹服务（自建）/);
   assert.equal(await b.run("!!document.querySelector('.background-check')"), false);
-  await click('连接 Home Assistant');
-  await match(/HA 同步设置/);
-  await route('/background-guide');
-  await click('选择记录数据源');
-  await match(/选择数据源/);
   console.log('控车弹层、空调预设、常用地址导航、路线地图、车型、能源卡片、操作密码、主题和预发布检查通过。');
 } finally {
   await b.close();

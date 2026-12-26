@@ -250,7 +250,6 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
       <Entry icon="palette" title="外观" to="/appearance" />
     </div>
     <div className="v14-community"><Icon name="car" size={14} /><span>{model.simulated ? '模拟数据' : '数据来自零跑云'} · 非官方客户端</span></div>
-    {model.mode === 'ha' && <div className="home-caption"><Link className="link" to="/login">登录零跑查看实时车况</Link></div>}
     {active && tires && <Tires close={() => showTires(false)} />}{active && picture && <ParkingPhoto close={() => showPicture(false)} />}
   </div>;
 }

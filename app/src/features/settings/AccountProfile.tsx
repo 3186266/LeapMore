@@ -79,13 +79,13 @@ export function AccountProfile() {
   const qc = useQueryClient();
   const { data, isPending } = useQuery({ queryKey, queryFn: async () => await readDataset<Profile>(key) ?? {}, staleTime: Infinity });
   const profile = data ?? {};
-  const defaultName = m.demo ? '演示账号' : m.mode === 'ha' ? 'Home Assistant' : '零跑账号';
+  const defaultName = m.demo ? '演示账号' : '零跑账号';
   const phone = m.demo ? '138****8821' : m.accountMaskedPhone || profile.maskedPhone;
   return <>
     <div className="profile"><button type="button" className="profile-edit" aria-label="编辑个人资料" disabled={isPending} onClick={() => setEditing(true)}>
       <Avatar image={profile.avatar} />
       <span className="profile-name"><b>{profile.name || defaultName}</b>
-        <small className="muted">{m.mode === 'ha' ? '只读连接' : '车辆账号' + (phone ? ' · ' + phone : '')}</small>
+        <small className="muted">{'车辆账号' + (phone ? ' · ' + phone : '')}</small>
       </span><Icon name="edit" size={15} />
     </button>{m.expired ? <Link className="link" to="/login">重新登录</Link> : <span className="pill green">已登录</span>}</div>
     {editing && <ProfileEditor key={key} profile={profile} canEnterPhone={m.mode === 'cloud' && !m.accountMaskedPhone}

@@ -1,8 +1,27 @@
 import type { ChargeSession, EnergyDay, TripSummary } from '../types.ts';
-import { entityIdOf } from './schema.ts';
-import type { Field, Mapping, Sample } from './schema.ts';
-import type { Archive } from './archive.ts';
 import { estimateSocEnergy, socPercent } from '../vehicleEnergy.ts';
+
+/** 本地记录解析所需的最小字段/绑定/采样类型（HA 拆车接入已移除，仅保留纯函数使用的结构）。 */
+export type Field = 'soc' | 'range' | 'odometer' | 'deliveryDays' | 'speed' | 'motion' | 'charge' | 'plug' | 'power' | 'batteryMinTemp'
+  | 'charged' | 'used' | 'chargeType' | 'tracker' | 'latitude' | 'longitude' | 'locked' | 'trunk' | 'windows' | 'sunshade'
+  | 'inside' | 'climate' | 'fuel' | 'fuelRange' | 'energyRank' | 'rankEfficiency' | 'tireFL' | 'tireFR' | 'tireRL' | 'tireRR';
+export type EntityBinding = string | { entity: string; attribute: 'speed' | 'windows_open' | 'climate_on' | 'battery_min_temp' };
+export type Mapping = Partial<Record<Field, EntityBinding>>;
+export interface Sample { entity: string; at: number; state: string; attrs?: Record<string, unknown> }
+export const entityIdOf = (binding?: EntityBinding) => typeof binding === 'string' ? binding : binding?.entity ?? '';
+
+/** 采集档案（archive）解析所需的只读结构。 */
+export interface ArchiveObservation {
+  observation_id: string;
+  coordinate_system: 'gcj02' | 'wgs84' | 'unknown';
+  received_at_ms: number;
+  signals_raw: Record<string, unknown>;
+}
+export interface ArchiveRecord { record_id: string; kind: 'trip' | 'charge'; phase: 'recording' | 'completed' | 'partial';
+  boundary_hint?: Record<string, unknown>; observation_refs?: string[] }
+export interface ArchiveMembership { coverage: 'complete' | 'partial' | 'unavailable'; observation_ids: string[] }
+export interface Archive { observations: Record<string, ArchiveObservation>; records: Record<string, ArchiveRecord>;
+  events: Record<string, { event?: string; occurred_at_ms?: number }>; membership: Record<string, ArchiveMembership> }
 
 export type Point = { at: number; lat: number; lon: number; coordinate: 'gcj02' | 'wgs84' | 'unknown'; gapBefore?: boolean };
 export type MetricSample = { at: number; value: number | null; soc?: number | null };

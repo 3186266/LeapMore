@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
 import { useModelContext } from '../context';
-import { haTripTrack } from '../../data/ha/ledger';
 import type { Point, Trip } from '../../data/ha/measurements';
 import { RouteThumbnail } from '../vehicle/AmapView';
 import type { MapStyle } from '../vehicle/AmapView';
@@ -25,7 +23,7 @@ function drawableRuns(points: (Point | undefined)[]) {
 }
 
 export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[]; mapStyle: MapStyle; daily?: boolean }) {
-  const { ha, canSee, usesHA } = useModelContext();
+  const { canSee } = useModelContext();
   const permitted = canSee('location');
   const element = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
@@ -39,23 +37,9 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
     observer.observe(node);
     return () => observer.disconnect();
   }, [near, permitted]);
-
-  const { config, vin, connected } = ha;
-  const remote = near && permitted && config && vin ? trips.filter(trip => trip.id.startsWith('ha-trip-') && trip.pointCount !== 0) : [];
-  const previews = useQueries({ queries: remote.map(trip => {
-    const id = trip.id.slice(8);
-    return {
-      queryKey: ['ha', 'trip-preview', config?.localScope, config?.url, vin, id, usesHA],
-      queryFn: ({ signal }: { signal: AbortSignal }) => haTripTrack(config!, vin, id, signal, 120, usesHA ? 'refresh' : 'saved-only'),
-      networkMode: 'offlineFirst' as const,
-      enabled: connected, staleTime: 30 * 60_000, gcTime: 30 * 60_000, retry: false,
-    };
-  }) });
-  const runs = near && permitted ? trips.flatMap(trip => drawableRuns(trip.route)).concat(
-    previews.flatMap(query => drawableRuns(query.data?.map(sample => sample.position) ?? [])),
-  ) : [];
-  const loading = permitted && (!near || previews.some(query => query.isFetching));
-  const unavailable = previews.some(query => query.isError || !connected && !query.data);
+  const runs = near && permitted ? trips.flatMap(trip => drawableRuns(trip.route)) : [];
+  const loading = permitted && !near;
+  const unavailable = false;
   // 轨迹服务行程只在详情报文里拉轨迹点（最多 5000 点），列表这里不预取，避免一次开页几十个请求。
   const cloudOnly = trips.some(trip => trip.id.startsWith('trk-'));
   // 官方云端行程（非 trk-）不提供轨迹点接口，标「无轨迹」比只写「暂无」更准确。

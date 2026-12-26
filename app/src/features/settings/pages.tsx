@@ -55,7 +55,7 @@ function AppIconSettings() {
 
 export function Experiments() {
   const { autoCheckIn, mode, expired } = useModelContext();
-  const note = mode === 'ha' ? '登录零跑账号后可使用自动签到。' : expired ? '请重新登录零跑账号。'
+  const note = expired ? '请重新登录零跑账号。'
     : !autoCheckIn.available ? '请在手机 App 中使用自动签到。' : mode === 'demo' ? '演示账号模拟每日签到。'
     : '每天打开或返回 App 时，通过零跑官方页面为当前账号签到。';
   return <><AppBar title="实验功能" back="/mine" /><div className="page no-nav">
@@ -198,81 +198,23 @@ function IOSBackgroundGuide() {
   const m = useModelContext();
   return <><AppBar title="后台记录设置" back="/records-source" /><div className="page no-nav">
     <Section title="iPhone 记录方式">
-      {supportsManualTrips() ? <><p>选择「手机记录」或「手机记录 + HA 同步」会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
-        <p>后台记录运行时，可在锁定屏幕查看进度，或长按灵动岛展开。停车等候下一次行程或充电时，实时活动也可能继续显示。点「结束记录」会同时停止手机后台采样。</p>
-        <Row icon="route" title="前往行程记录" to="/records?tab=trips" /></> : <><p>打开 LeapMore 并保持在前台时，手机可以采集车辆上报。锁屏或切换 App 后，iOS 可能挂起采样。</p>
-      <p className="small muted">iOS 没有为车况轮询提供永久常驻开关。</p></>}
-    </Section>
-    <Section title="锁屏期间持续记录">
-      <p>在持续运行的 Home Assistant 中配置零跑车辆集成，并启用历史记录。然后在 LeapMore 连接 Home Assistant，在「记录与数据源」选择「HA 同步」或「手机记录 + HA 同步」。</p>
-      <Row icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" />
-      <Row icon="route" title="选择记录数据源" to="/records-source" />
+      <p>LeapMore 的行程与充电记录来自你填写的自建轨迹服务，由服务端持续采集，不依赖手机后台运行。</p>
+      <p className="small muted">打开 App 时会把本机零跑登录会话同步到轨迹服务（可在「轨迹服务」页手动同步）。</p>
+      <Row icon="route" title="前往行程记录" to="/records?tab=trips" />
+      <Row icon="server" title="轨迹服务设置" sub={m.tracker.configured ? '已填写地址与密钥' : '尚未填写地址与密钥'} to="/records-source" />
     </Section>
   </div></>;
 }
 
 function BackgroundRecorderGuide() {
   const m = useModelContext();
-  const [brand, setBrand] = useSetting<BackgroundBrand | 'auto'>('backgroundBrandOverride', 'auto');
-  const [note, setNote] = useState('');
-  const supported = m.background.supported;
-  const check = useQuery({ queryKey: ['android-background-check'], enabled: supported,
-    queryFn: () => nativeSettings.checkBackground(), retry: false, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
-  const { refetch } = check;
-  useEffect(() => { if (supported) void refetch({ cancelRefetch: false }); }, [m.background.active, refetch, supported]);
-  const status = check.isError ? undefined : check.data;
-  const detected = detectedBackgroundBrand(status);
-  const guide = backgroundBrands[brand === 'auto' ? detected : brand] ?? backgroundBrands[detected];
-  const running = status?.recording;
-  async function open(target: string) {
-    setNote('');
-    try { await nativeSettings.open({ target }); }
-    catch { setNote('请在系统设置中打开 LeapMore 的权限页。'); }
-  }
-  return <><AppBar title="后台常驻设置" back="/records-source" sub={status ? `${status.brand} · Android ${status.release}` : undefined} /><div className="page no-nav">
-    <Hint>手机记录通过零跑云查询车辆车况。轨迹使用车辆上报的位置，需要车辆定位授权。</Hint>
-    {supported && <>
-      <Section className="background-check" title="后台检查">
-        <div className="background-lock-note"><Icon name="lock" size={18} />
-          <div><strong>在最近任务中锁住 LeapMore</strong>
-            <p>打开手机的最近任务，长按 LeapMore 卡片或点卡片菜单。若有「锁定」或「保持打开」，请选中它，减少一键清理打断后台记录的情况。</p></div>
-        </div>
-        <Row icon="refresh" title="后台轮询服务" right={<CheckPill positive={running} labels={['运行中', '未运行']} />}
-          sub={m.background.lastPollAt ? '最近后台查询成功 ' + stamp(m.background.lastPollAt) : undefined} />
-        <Row icon="clock" title="最近本机车况采样" right={stamp(m.cloudRecords.frames.at(-1)?.at)} />
-        {m.cloudRecords.issue && <Hint kind="warn">{m.cloudRecords.issue}</Hint>}
-        <Row icon="bell" title="记录通知" onClick={() => void open('notifications')}
-          right={<CheckPill positive={status?.notifications} labels={['已允许', '已关闭']} />} />
-        <Row icon="battery" title="电池优化" onClick={() => void open('battery')}
-          right={<CheckPill positive={status?.batteryUnrestricted} labels={['已豁免', '优化中']} />} />
-        <Row icon="power" title="后台限制" onClick={() => void open('app')}
-          right={<CheckPill positive={status?.backgroundRestricted == null ? undefined : !status.backgroundRestricted} labels={['未限制', '已限制']} />} />
-        <Row icon="battery" title="系统省电模式" right={<CheckPill positive={status ? !status.powerSave : undefined} labels={['已关闭', '已开启']} />} />
-        <button type="button" className="btn secondary sm" disabled={check.isFetching} onClick={() => void refetch()}>
-          {check.isFetching ? '正在检查…' : '重新检查'}
-        </button>
-        {check.isError && <Hint kind="warn">无法读取系统状态。可打开对应设置手动核对。</Hint>}
-      </Section>
-      <Section title="应用自启动">
-        <Picker className="setting-select" aria-label="手机品牌" value={brand} onValue={v => setBrand(v as BackgroundBrand | 'auto')}>
-          <option value="auto">{status ? `自动识别 · ${backgroundBrands[detected].label}` : '自动识别'}</option>
-          {Object.entries(backgroundBrands).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
-        </Picker>
-        <p className="small muted">厂商的自启动开关需手动核对。{guide.path}</p>
-        <button type="button" className="btn secondary sm" onClick={() => void open('app')}>打开应用设置</button>
-      </Section>
-      {status && status.sdk >= 35 && <Hint>Android 15 及以上对后台数据同步服务设有时限。到达时限后，可回到 App 重新开启。</Hint>}
-    </>}
-    {!supported && <Hint>此平台在应用前台时采集车况。需要持续记录时，可使用 HA 同步。</Hint>}
-    {m.mode !== 'cloud' ? <Link className="btn accent" to="/login">登录零跑账号</Link> :
-      supported && <>
-        <button className={'btn ' + (m.background.active ? 'ghost' : 'accent')}
-          disabled={m.background.busy || !m.usesPhone || !m.canSee('mileage')}
-          onClick={() => { setNote(''); void m.background.setActive(!m.background.active); }}>
-          {m.background.active ? '停止后台记录' : '开始后台记录'}
-        </button>
-        <p role="status" className="tiny muted">{note || m.background.notice}</p>
-      </>}
+  return <><AppBar title="后台记录设置" back="/records-source" /><div className="page no-nav">
+    <Section title="记录方式">
+      <p>LeapMore 的行程与充电记录来自你填写的自建轨迹服务，由服务端持续采集，不依赖手机后台常驻。</p>
+      <p className="small muted">打开 App 时会把本机零跑登录会话同步到轨迹服务（可在「轨迹服务」页手动同步）。</p>
+      <Row icon="route" title="前往行程记录" to="/records?tab=trips" />
+      <Row icon="server" title="轨迹服务设置" sub={m.tracker.configured ? '已填写地址与密钥' : '尚未填写地址与密钥'} to="/records-source" />
+    </Section>
   </div></>;
 }
 
@@ -283,13 +225,13 @@ export function States() {
   return <><AppBar title="故障诊断" back={!m.mode || m.expired ? "/login" : !m.vehicle ? "/vehicles" : "/mine"} sub={platform} /><div className="page no-nav settings-page">
     <Diagnostics key={JSON.stringify([m.profileScope, m.cloudKey])} />
     <div className="card diagnostic-folds">
-      <details className="diagnostic-fold" open={m.ha.error || m.expired || m.ha.expired ? true : undefined}>
+      <details className="diagnostic-fold" open={m.expired ? true : undefined}>
         <summary>常见问题与处理<Icon name="chevrond" size={16} /></summary>
         <div className="diagnostic-fold-body diagnostic-help">
-          <div><strong>车况未更新</strong><p>{m.ha.error || '断网时保留上次车况。可查看采集时间，恢复连接后刷新。'}</p>
+          <div><strong>车况未更新</strong><p>{'断网时保留上次车况。可查看采集时间，恢复连接后刷新。'}</p>
             <button className="link" disabled={m.refreshing} onClick={() => void m.refresh(true)}>刷新车况</button></div>
           <div><strong>会话失效</strong><p>自动续期失败时，需要重新授权。</p>
-            <Link className="link" to={m.ha.expired || m.mode === 'ha' ? '/ha' : '/login'}>重新登录</Link></div>
+            <Link className="link" to="/login">重新登录</Link></div>
           <div><strong>功能或数据缺失</strong><p>共享权限、车辆状态和车型能力会影响可用功能。缺失字段显示「—」。</p>
             <Link className="link" to="/vehicle-access">查看车辆授权</Link></div>
           <div><strong>操作结果待确认</strong><p>车端尚未返回回执，可刷新车况核对结果。</p></div>

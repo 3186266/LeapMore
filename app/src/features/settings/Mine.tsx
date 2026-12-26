@@ -121,7 +121,7 @@ export function Mine() {
   const capacity = m.energySettings.capacityKwh;
   const modelLine = [vehicle?.model, vehicle?.year ? vehicle.year + '款' : '', vehicle?.carType].filter(Boolean).join(' · ');
   const powertrain = m.powertrainInfo.type === 'reev' ? '增程' : '纯电';
-  const tariffNow = m.mode === 'ha' ? m.tariff : m.baseTariff;
+  const tariffNow = m.baseTariff;
   const averagePrice = (tariffNow.ac.peak + tariffNow.ac.valley) / 2;
   const hasOperationPin = !!m.operationScope && !m.expired;
   const careKey = vehicle ? (m.profileScope || '') + ':' + vehicle.id : '';
@@ -194,10 +194,10 @@ export function Mine() {
     <section className="v14-card">
       <CardTitle icon="route" tone="blue">行程与充电记录</CardTitle>
       <div className="v14-inline2">
-        <div><small>记录来源</small><b>{m.source === 'ha' ? 'HA 同步' : m.source === 'hybrid' ? '手机 + HA' : m.source === 'off' ? '已关闭' : '手机记录'}</b></div>
+        <div><small>数据来源</small><b>自建轨迹服务</b></div>
         <div><small>已保存</small><b className="num">{m.records.trips.length} 段 · {m.records.charges.length} 次</b></div>
       </div>
-      <p className="v14-note">行程和充电记录保存在本机，可随时切换数据来源或导出脱敏 CSV。</p>
+      <p className="v14-note">行程和充电记录来自你填写的自建轨迹服务，可导出脱敏 CSV。</p>
       <Link className="v14-btn blue block" to="/records">查看行程与充电记录</Link>
     </section>
     <section className="v14-card v14-slim">
@@ -254,10 +254,10 @@ export function Mine() {
     </section>
     <section className="v14-card">
       <CardTitle icon="shield" tone="blue">支持与帮助</CardTitle>
-      <RowLink icon="file" title="记录与数据源" sub="切换数据来源、导出记录与查看同步范围" tone="blue" to="/records-source" />
+      <RowLink icon="file" title="轨迹服务" sub="填写自建轨迹服务的地址与密钥、导出记录" tone="blue" to="/records-source" />
       <RowLink icon="download" title="本地数据备份" sub="导出脱敏记录，备份文件含行驶位置请妥善保管" tone="green" to="/records-source" />
       <RowLink icon="info" title="常见问题与诊断" sub="车况未更新、会话失效与功能缺失排查" tone="green" to="/states" />
-      <RowLink icon="spark" title="使用教程" sub="iPhone 后台记录与后台常驻设置指引" tone="violet" to="/background-guide" />
+      <RowLink icon="spark" title="使用教程" sub="轨迹服务与记录方式说明" tone="violet" to="/background-guide" />
       <RowLink icon="shield" title="隐私与免责声明" sub="非官方客户端，数据与凭据说明" tone="gray" onClick={() => setSheet('privacy')} />
       <RowLink icon="star" title="关于 LeapMore" sub="版本更新与开源信息" tone="amber" onClick={() => setSheet('about')} />
       <RowLink icon="heart" title="赞赏作者" sub="支持 LeapMore 继续更新" tone="pink" onClick={() => setSheet('reward')} />

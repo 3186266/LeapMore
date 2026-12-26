@@ -35,7 +35,6 @@ export default defineConfig(({ mode }) => {
     }],
     build: { copyPublicDir: false, rollupOptions: { input: {
       index: resolve(import.meta.dirname, 'index.html'),
-      callback: resolve(import.meta.dirname, 'ha-callback.html'),
     } } },
     server: target ? { proxy: {
       '^/__ha/(api/states(?:\\?|$)|api/websocket$|api/history/period/|auth/token(?:\\?|$))': {

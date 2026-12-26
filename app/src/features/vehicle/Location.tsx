@@ -25,7 +25,7 @@ export function ParkingPhoto({ close }: { close: () => void }) {
   const known = photo.data?.url?.startsWith('https://') ? photo.data.url : null;
   return <Sheet close={close} title="驻车照片">
     {known ? <img className="parking-photo" alt="车辆驻车照片" referrerPolicy="no-referrer" src={known} />
-      : <p className="confirm-desc">{photo.isFetching ? '正在读取驻车照片…' : '当前数据源暂无驻车照片。'}</p>}
+      : <p className="confirm-desc">{photo.isFetching ? '正在读取驻车照片…' : '暂无驻车照片。'}</p>}
     <button className="btn ghost" onClick={close}>关闭</button>
   </Sheet>;
 }
