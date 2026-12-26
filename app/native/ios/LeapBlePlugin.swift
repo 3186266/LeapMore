@@ -11,7 +11,7 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapBlePlugin"
     let jsName = "LeapBle"
     let pluginMethods: [CAPPluginMethod] = [
-        "status", "startScan", "stopScan", "connect", "disconnect", "readRssi", "write", "setAutoReconnect",
+        "status", "startScan", "stopScan", "connect", "disconnect", "readRssi", "write", "setAutoReconnect", "setRssiPolling",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let t03ServiceUUID = CBUUID(string: "0000FFF0-0000-1000-8000-00805F9B34FB")
@@ -30,6 +30,8 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
     private var autoReconnect = false
     private var userDisconnected = false
     private var reconnectWork: DispatchWorkItem?
+    private var connectTimeoutWork: DispatchWorkItem?
+    private var rssiPollTimer: DispatchSourceTimer?
 
     private var writeCall: CAPPluginCall?
     private var writeChunks: [Data] = []
@@ -88,6 +90,8 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         cancelReconnect()
+        cancelConnectTimeout()
+        stopRssiPolling()
         userDisconnected = false
         peripherals.removeAll()
         manager.stopScan()
@@ -134,6 +138,7 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         resetWriteState()
         target.delegate = self
         manager.connect(target, options: nil)
+        scheduleConnectTimeout(uuid)
         call.resolve(["ok": true])
     }
 
@@ -141,6 +146,8 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         userDisconnected = true
         autoReconnect = false
         cancelReconnect()
+        cancelConnectTimeout()
+        stopRssiPolling()
         if let peripheral = activePeripheral ?? targetIdentifier.flatMap({ peripherals[$0] }) {
             ensureCentral().cancelPeripheralConnection(peripheral)
         }
@@ -163,6 +170,48 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         autoReconnect = call.getBool("enabled") ?? false
         if autoReconnect { userDisconnected = false }
         call.resolve(["enabled": autoReconnect])
+    }
+
+    /// 已连接状态下由原生定时轮询 RSSI（无感感应/后台更稳定），事件仍通过 bleEvent.rssi 发出。
+    @objc func setRssiPolling(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        let intervalMs = max(500, call.getInt("intervalMs") ?? 1000)
+        stopRssiPolling()
+        if enabled && activePeripheral != nil {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(intervalMs))
+            timer.setEventHandler { [weak self] in
+                guard let self, let peripheral = self.activePeripheral else { return }
+                peripheral.readRSSI()
+            }
+            timer.resume()
+            rssiPollTimer = timer
+        }
+        call.resolve(["enabled": enabled])
+    }
+
+    private func stopRssiPolling() {
+        rssiPollTimer?.cancel()
+        rssiPollTimer = nil
+    }
+
+    private func scheduleConnectTimeout(_ uuid: UUID) {
+        cancelConnectTimeout()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.targetIdentifier == uuid else { return }
+            guard self.controlCharacteristic == nil else { return }
+            self.emit(["type": "connectFailed", "id": uuid.uuidString, "message": "连接超时（10 秒），未发现车辆蓝牙服务"])
+            if let peripheral = self.activePeripheral ?? self.peripherals[uuid] {
+                self.ensureCentral().cancelPeripheralConnection(peripheral)
+            }
+        }
+        connectTimeoutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: work)
+    }
+
+    private func cancelConnectTimeout() {
+        connectTimeoutWork?.cancel()
+        connectTimeoutWork = nil
     }
 
     @objc func write(_ call: CAPPluginCall) {
@@ -346,6 +395,7 @@ extension LeapBlePlugin: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        cancelConnectTimeout()
         activePeripheral = peripheral
         targetIdentifier = peripheral.identifier
         activeProfile = "ffe"
@@ -355,11 +405,14 @@ extension LeapBlePlugin: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        cancelConnectTimeout()
         emit(["type": "connectFailed", "id": peripheral.identifier.uuidString, "message": error?.localizedDescription ?? "连接失败"])
         scheduleReconnect(peripheral.identifier)
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        cancelConnectTimeout()
+        stopRssiPolling()
         controlCharacteristic = nil
         activePeripheral = nil
         activeProfile = "ffe"

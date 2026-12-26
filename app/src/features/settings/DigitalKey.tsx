@@ -1,11 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useModelContext } from '../context';
-import { AppBar, Hint, Row, Section, Sheet, SheetButtons, Switch, stamp } from '../../ui/components';
+import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, stamp } from '../../ui/components';
 import { digitalKeyEngine } from '../../data/digitalKey/engine';
 import { calibrationText, keyTypeLabel } from '../../data/digitalKey/protocol';
 import type { BleCalibration, BlePassiveConfiguration } from '../../data/digitalKey/protocol';
 import type { DigitalKeyStage } from '../../data/digitalKey/engine';
+import { T03_PROXIMITY_PRESETS, proximityPresetId, sanitizeProximity } from '../../data/digitalKey/proximity';
 import { operationAuth, readOperationPin, validOperationPin } from '../../platform/operationAuth';
 
 const stageLabels: Record<DigitalKeyStage, string> = {
@@ -37,16 +38,18 @@ export function DigitalKeyPage() {
   const [coefficient, setCoefficient] = useState('2.00');
   const [pinInput, setPinInput] = useState('');
   const [pinNote, setPinNote] = useState('');
-
-  useEffect(() => {
-    digitalKeyEngine.configure({ vin, accountId, deviceId, active: usable });
-    return () => { digitalKeyEngine.configure({ vin, accountId, deviceId, active: false }); };
-  }, [vin, accountId, deviceId, usable]);
+  const [proxUnlock, setProxUnlock] = useState(String(state.proximity.unlock));
+  const [proxLock, setProxLock] = useState(String(state.proximity.lock));
 
   useEffect(() => {
     setDraft(state.passive);
     setCoefficient((state.passive.calibration.coefficientHundredths / 100).toFixed(2));
   }, [state.passive]);
+
+  useEffect(() => {
+    setProxUnlock(String(state.proximity.unlock));
+    setProxLock(String(state.proximity.lock));
+  }, [state.proximity.unlock, state.proximity.lock]);
 
   // 复用远程控车已加密保存的操作密码（仅非“每次验证”模式），避免重复输入。
   useEffect(() => {
@@ -107,6 +110,29 @@ export function DigitalKeyPage() {
     }
     if (action === 'find') await digitalKeyEngine.findCar();
     else await digitalKeyEngine.openTrunk();
+  }
+
+  function toggleProximity() {
+    const next = !state.proximity.enabled;
+    digitalKeyEngine.saveProximity({ ...state.proximity, enabled: next });
+    setNote(next ? 'T03 自动感应已开启：靠近车辆自动解锁，离开后自动上锁。' : 'T03 自动感应已关闭。');
+    m.setToast(next ? '自动感应已开启' : '自动感应已关闭');
+  }
+  function chooseProximityPreset(id: string) {
+    const hit = T03_PROXIMITY_PRESETS.find(item => item.id === id);
+    if (!hit) return;
+    const next = sanitizeProximity({ enabled: state.proximity.enabled, unlock: hit.unlock, lock: hit.lock });
+    digitalKeyEngine.saveProximity(next);
+    setNote(`已切换为「${hit.label}」档位：靠近 ≥ ${next.unlock} dBm 解锁，离开 ≤ ${next.lock} dBm 上锁。`);
+    m.setToast('感应距离已切换为' + hit.label);
+  }
+  function saveProximityThresholds() {
+    const next = sanitizeProximity({ enabled: state.proximity.enabled, unlock: Number(proxUnlock), lock: Number(proxLock) });
+    digitalKeyEngine.saveProximity(next);
+    setProxUnlock(String(next.unlock));
+    setProxLock(String(next.lock));
+    setNote(`自定义阈值已保存：靠近 ≥ ${next.unlock} dBm 解锁，离开 ≤ ${next.lock} dBm 上锁。`);
+    m.setToast('自动感应阈值已保存');
   }
 
   function updateDraft(patch: Partial<BlePassiveConfiguration>) {
@@ -194,6 +220,37 @@ export function DigitalKeyPage() {
       {pinNote && <p className="tiny muted" role="status">{pinNote}</p>}
     </Section>
 
+    {state.profile !== 'ffe' && <Section title="T03 自动感应">
+      <p className="tiny muted">靠近车辆自动解锁、离开车辆自动上锁（对应官方 App 的 T03 无感）。需要先同步云端证书并设置车辆操作密码；开启后 App 会保持低功耗蓝牙感应，建议允许蓝牙后台运行。</p>
+      <div className="row"><span className="t">启用自动感应<small>靠近自动解锁 / 离开自动上锁</small></span>
+        <span className="v"><Switch label="启用 T03 自动感应" checked={state.proximity.enabled} disabled={!usable} action={toggleProximity} /></span></div>
+      <Row icon="signal" title="自动感应状态" sub={state.message}
+        right={<span className={'pill' + (state.proximityPaused ? ' warn' : state.proximityMonitoring && state.profile === 't03' && ready ? ' green' : '')}>
+          {!state.proximity.enabled ? '未开启' : state.proximityPaused ? '已暂停'
+            : state.proximityMonitoring && state.profile === 't03' && ready ? '感应中'
+            : state.proximityMonitoring ? '搜索车辆中' : '待机'}
+        </span>} />
+      {state.connectedId && <Row icon="signal" title="当前信号强度"
+        right={state.rssi !== null ? state.rssi + ' dBm' : '—'} />}
+      <div className="tiny muted" style={{ margin: '8px 0 6px' }}>感应距离档位（解锁 ≥ {state.proximity.unlock} dBm · 上锁 ≤ {state.proximity.lock} dBm）</div>
+      <Seg label="感应距离档位" disabled={!usable}
+        options={[...T03_PROXIMITY_PRESETS.map(item => [item.id, item.label] as const), ['custom', '自定义'] as const]}
+        current={proximityPresetId(state.proximity) ?? 'custom'}
+        choose={chooseProximityPreset} />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+        <div className="field"><input aria-label="靠近解锁阈值" inputMode="numeric" value={proxUnlock}
+          onChange={event => setProxUnlock(event.target.value.replace(/[^\d-]/g, '').slice(0, 4))} placeholder="解锁阈值（-75）" /></div>
+        <div className="field"><input aria-label="离开上锁阈值" inputMode="numeric" value={proxLock}
+          onChange={event => setProxLock(event.target.value.replace(/[^\d-]/g, '').slice(0, 4))} placeholder="上锁阈值（-85）" /></div>
+      </div>
+      <button type="button" className="btn ghost sm" disabled={!usable} onClick={saveProximityThresholds}>保存自定义阈值</button>
+      <p className="tiny muted">阈值以 dBm 为单位（负数，越接近 0 越近）。解锁阈值范围 -95 ~ -30，且上锁阈值需比解锁阈值低至少 5 dBm。</p>
+      {state.proximity.enabled && !state.certificate && <Hint kind="warn">请先同步云端证书后再开启自动感应。</Hint>}
+      {state.proximity.enabled && !state.hasPin && <Hint kind="warn">未读取到车辆操作密码：请在下方「车辆操作密码」输入并应用，否则无法自动控车。</Hint>}
+      {state.proximity.enabled && state.proximityManualLocked && <p className="tiny muted" role="status">已手动锁车 · 离开车辆范围后自动恢复靠近解锁。</p>}
+      {state.proximityPaused && <button type="button" className="btn accent sm" disabled={!usable} onClick={() => { digitalKeyEngine.resumeProximity(); setNote('自动感应已恢复。'); }}>恢复自动感应</button>}
+    </Section>}
+
     <Section title="蓝牙控车">
       <p className="tiny muted">{state.profile === 't03'
         ? 'T03 协议通过 FFF0/FFF1 直接发送解锁/上锁指令，每次指令独立协商临时密钥，不经过云端。'
@@ -211,8 +268,8 @@ export function DigitalKeyPage() {
       {ready && state.profile === 't03' && !state.hasPin && <p className="tiny muted">请先在上方输入车辆操作密码（PIN）。</p>}
     </Section>
 
-    {state.profile === 't03' && <Hint>当前车辆使用 T03 蓝牙协议（FFF0/FFF1），无感与标定配置仅适用于 FFFE 协议车型。</Hint>}
-    {state.profile !== 't03' && <Section title="无感与标定">
+    {state.profile === 'unknown' && <Hint>以上为 T03 协议（FFF0/FFF1）的自动感应设置；若连接后识别为新协议（FFFE/FFF2），将切换为车辆端「无感与标定」配置。</Hint>}
+    {state.profile === 'ffe' && <Section title="无感与标定">
       <div className="row"><span className="t">启用蓝牙数字钥匙<small>关闭后不会向车辆下发无感配置</small></span>
         <span className="v"><Switch label="启用蓝牙数字钥匙" checked={draft.enabled} action={() => updateDraft({ enabled: !draft.enabled })} /></span></div>
       <div className="row"><span className="t">靠近自动解锁<small>需要先启用数字钥匙</small></span>

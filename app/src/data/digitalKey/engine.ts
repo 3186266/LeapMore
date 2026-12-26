@@ -15,6 +15,10 @@ import {
   t03MatchesManufacturerData,
   type T03ActionName, type T03Response,
 } from './t03';
+import {
+  DEFAULT_PROXIMITY_SETTINGS, T03ProximityController, sanitizeProximity,
+  type ProximityAction, type T03ProximitySettings,
+} from './proximity';
 
 interface NativeBleEvent {
   type: 'state' | 'discovered' | 'connected' | 'connectFailed' | 'ready' | 'data' | 'rssi' | 'disconnected' | 'restored' | 'error' | 'txDone' | 'txError' | 'reconnecting';
@@ -44,6 +48,7 @@ interface LeapBleBridge {
   readRssi(): Promise<{ ok: boolean }>;
   write(options: { data: string }): Promise<{ ok: boolean }>;
   setAutoReconnect(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  setRssiPolling(options: { enabled: boolean; intervalMs?: number }): Promise<{ enabled: boolean }>;
   addListener(event: 'bleEvent', handler: (event: NativeBleEvent) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -66,6 +71,7 @@ interface T03Pending {
   session: DigitalKeySession;
   action: T03ActionName;
   timer: ReturnType<typeof setTimeout>;
+  auto: boolean;
 }
 
 export type DigitalKeyStage = 'idle' | 'scanning' | 'connecting' | 'authenticating' | 'ready' | 'disconnected' | 'error';
@@ -83,6 +89,10 @@ export interface DigitalKeyState {
   profile: DigitalKeyProfile;
   hasCredential: boolean;
   hasPin: boolean;
+  proximity: T03ProximitySettings;
+  proximityMonitoring: boolean;
+  proximityPaused: boolean;
+  proximityManualLocked: boolean;
   certificate: DigitalKeyCertificate | null;
   passive: BlePassiveConfiguration;
   doorState: 'unknown' | 'locked' | 'unlocked';
@@ -103,6 +113,7 @@ interface StoredDigitalKey {
   peripheralName?: string;
   passive?: BlePassiveConfiguration;
   protocolMinor?: number;
+  proximity?: T03ProximitySettings;
 }
 
 const STORE_KEY = 'digitalKey.v1';
@@ -139,9 +150,15 @@ class DigitalKeyEngine {
   private t03Pending: T03Pending | null = null;
   private operationPin = '';
   private t03AutoTried = new Set<string>();
+  private proximityController = new T03ProximityController();
+  private proximityFired = false;
+  private awaitingProximityReady = false;
+  private proximityRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private proximityRetryDelay = 1_500;
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
   private rssiTimer: ReturnType<typeof setInterval> | null = null;
+  private rssiIntervalMs = 1_500;
   private handshakeAttempt = 0;
   private state: DigitalKeyState = {
     supported: Capacitor.getPlatform() === 'ios',
@@ -156,6 +173,10 @@ class DigitalKeyEngine {
     profile: 'unknown',
     hasCredential: false,
     hasPin: false,
+    proximity: DEFAULT_PROXIMITY_SETTINGS,
+    proximityMonitoring: false,
+    proximityPaused: false,
+    proximityManualLocked: false,
     certificate: null,
     passive: DEFAULT_PASSIVE_CONFIG,
     doorState: 'unknown',
@@ -192,14 +213,23 @@ class DigitalKeyEngine {
       active: input.active,
     };
     if (vinChanged) {
+      this.stopProximityRetry();
+      this.stopRssiTimer();
       this.session = null;
       this.frameBuffer.reset();
       this.clearT03Pending();
       this.t03Buffer.reset();
       this.t03AutoTried.clear();
       this.operationPin = '';
+      this.proximityController.reset();
+      this.proximityFired = false;
+      this.proximityRetryDelay = 1_500;
       patch.profile = 'unknown';
       patch.hasPin = false;
+      patch.proximity = sanitizeProximity(entry.proximity);
+      patch.proximityMonitoring = false;
+      patch.proximityPaused = false;
+      patch.proximityManualLocked = false;
       patch.certificate = entry.cert ?? null;
       patch.hasCredential = !!entry.credential;
       patch.passive = sanitizePassive(entry.passive);
@@ -215,8 +245,12 @@ class DigitalKeyEngine {
     this.set(patch);
     if (input.active) {
       void this.ensureListeners().then(() => this.refreshBluetooth()).catch(() => {});
+      if (this.state.proximity.enabled) this.startProximityMonitoring();
     } else if (!input.active) {
-      this.stopRssiTimer();
+      this.stopProximityRetry();
+      this.stopNativeRssiPolling();
+      if (!this.state.proximity.enabled) this.stopRssiTimer();
+      this.set({ proximityMonitoring: false });
     }
   }
 
@@ -248,20 +282,26 @@ class DigitalKeyEngine {
       certificate: cert, accountId, deviceId, hasCredential: !!entry.credential,
       message: '证书已同步，可扫描连接车辆',
     });
+    if (this.state.proximity.enabled) this.startProximityMonitoring();
   }
 
   clearBinding() {
     const vin = this.state.vin;
     if (!vin) return;
     writeEntry(vin, {});
+    this.stopProximityRetry();
+    this.stopNativeRssiPolling();
     this.session = null;
     this.frameBuffer.reset();
     this.clearT03Pending();
     this.t03Buffer.reset();
     this.t03AutoTried.clear();
     this.operationPin = '';
+    this.proximityController.reset();
+    this.proximityFired = false;
     this.set({
       certificate: null, hasCredential: false, hasPin: false, profile: 'unknown', connectedId: '', connectedName: '', rssi: null,
+      proximityMonitoring: false, proximityPaused: false, proximityManualLocked: false,
       doorState: 'unknown', stage: 'idle', message: '已清除本机证书与快速重连凭证',
     });
     void this.disconnect();
@@ -272,6 +312,157 @@ class DigitalKeyEngine {
     this.patchEntry({ passive: clean });
     this.set({ passive: clean });
     if (this.state.stage === 'ready') void this.syncPassiveConfig();
+  }
+
+  /** 保存 T03 无感设置并立即按需开启/关闭自动感应。 */
+  saveProximity(input: Partial<T03ProximitySettings>) {
+    const enabled = input.enabled ?? this.state.proximity.enabled;
+    const clean = sanitizeProximity({
+      enabled,
+      unlock: input.unlock ?? this.state.proximity.unlock,
+      lock: input.lock ?? this.state.proximity.lock,
+    });
+    this.patchEntry({ proximity: clean });
+    this.set({ proximity: clean });
+    if (clean.enabled) {
+      this.proximityController.resume();
+      this.proximityRetryDelay = 1_500;
+      this.set({ proximityPaused: false, message: 'T03 自动无感已开启' });
+      this.startProximityMonitoring();
+    } else {
+      this.stopProximityRetry();
+      this.stopNativeRssiPolling();
+      this.proximityController.reset();
+      this.proximityFired = false;
+      this.set({ proximityMonitoring: false, proximityPaused: false, proximityManualLocked: false });
+      if (this.state.profile === 't03' && this.state.stage === 'ready') {
+        this.startRssiTimer();
+        void LeapBle.setAutoReconnect({ enabled: true }).catch(() => {});
+      }
+    }
+  }
+
+  /** 车辆拒绝或暂停后，手动恢复自动感应。 */
+  resumeProximity() {
+    this.proximityController.resume();
+    this.proximityFired = false;
+    this.proximityRetryDelay = 1_500;
+    this.set({ proximityPaused: false, message: 'T03 自动感应已恢复' });
+    if (this.state.proximity.enabled) this.startProximityMonitoring();
+  }
+
+  /** 开启 T03 自动感应：未连接时持续扫描 FFF0 广播并自动连接；已连接 T03 后进入距离感应。 */
+  async startProximityMonitoring() {
+    const s = this.state;
+    if (!s.supported || !s.active || !s.proximity.enabled) return;
+    if (!s.certificate) {
+      this.set({ proximityMonitoring: false, message: '启用自动感应需要先同步云端证书' });
+      return;
+    }
+    if (!this.operationPin) {
+      this.set({ proximityMonitoring: false, message: '未读取到自动车控密码，请检查车辆密码设置' });
+      return;
+    }
+    if (s.profile === 't03' && s.stage === 'ready') {
+      this.stopProximityRetry();
+      this.set({
+        proximityMonitoring: true,
+        proximityPaused: this.proximityController.isPaused,
+        proximityManualLocked: this.proximityController.isManualLocked,
+        message: this.proximityController.isPaused ? '自动感应已暂停，请检查车辆密码后恢复'
+          : this.proximityController.isManualLocked ? '已手动锁车 · 离开后自动恢复靠近解锁'
+          : '已连上车辆 · 正在感应距离',
+      });
+      try { await LeapBle.setAutoReconnect({ enabled: false }); } catch { /* ignore */ }
+      this.startRssiTimer(1_000);
+      this.startNativeRssiPolling();
+      void this.refreshRssi();
+      return;
+    }
+    if (s.stage === 'connecting' || s.stage === 'authenticating') {
+      this.set({ proximityMonitoring: true });
+      return;
+    }
+    void this.startProximityScan();
+  }
+
+  private async startProximityScan() {
+    if (!this.state.supported || !this.state.active || !this.state.proximity.enabled) return;
+    if (this.state.profile === 't03' && this.state.stage === 'ready') return;
+    await this.ensureListeners();
+    try {
+      await LeapBle.stopScan();
+      this.t03AutoTried.clear();
+      this.set({
+        proximityMonitoring: true,
+        message: this.operationPin ? '自动感应中：正在搜索车辆蓝牙（靠近后自动连接）…' : '未读取到自动车控密码，请检查车辆密码设置',
+      });
+      await LeapBle.startScan();
+    } catch (error) {
+      this.set({ proximityMonitoring: true, message: '自动感应扫描失败：' + errorText(error) });
+      this.scheduleProximityRetry();
+    }
+  }
+
+  private stopProximityRetry() {
+    if (this.proximityRetryTimer) clearTimeout(this.proximityRetryTimer);
+    this.proximityRetryTimer = null;
+  }
+
+  private startNativeRssiPolling() {
+    if (!this.state.supported) return;
+    void LeapBle.setRssiPolling({ enabled: true, intervalMs: 1_000 }).catch(() => {});
+  }
+
+  private stopNativeRssiPolling() {
+    if (!this.state.supported) return;
+    void LeapBle.setRssiPolling({ enabled: false }).catch(() => {});
+  }
+
+  private scheduleProximityRetry() {
+    if (!this.state.proximity.enabled || !this.state.active || !this.state.certificate) return;
+    if (this.state.stage === 'ready' || this.state.stage === 'connecting') return;
+    this.stopProximityRetry();
+    const delay = this.proximityRetryDelay;
+    this.proximityRetryDelay = Math.min(Math.round(this.proximityRetryDelay * 1.6), 15_000);
+    this.proximityRetryTimer = setTimeout(() => {
+      this.proximityRetryTimer = null;
+      if (this.state.proximity.enabled && this.state.stage !== 'ready' && this.state.stage !== 'connecting') {
+        void this.startProximityScan();
+      }
+    }, delay);
+  }
+
+  private feedProximity(rssi: number) {
+    const s = this.state;
+    if (!s.proximity.enabled || !s.proximityMonitoring) return;
+    if (s.profile !== 't03' || s.stage !== 'ready') return;
+    if (this.proximityFired || this.t03Pending) return;
+    if (!this.operationPin) {
+      this.set({ message: '未读取到自动车控密码，请检查车辆密码设置' });
+      return;
+    }
+    const action = this.proximityController.feed(rssi, Date.now(), s.proximity);
+    if (!action) {
+      const manual = this.proximityController.isManualLocked;
+      if (manual !== s.proximityManualLocked) this.set({ proximityManualLocked: manual });
+      return;
+    }
+    this.fireProximityAction(action);
+  }
+
+  private fireProximityAction(action: ProximityAction) {
+    if (this.proximityFired || this.t03Pending) return;
+    this.proximityFired = true;
+    this.set({
+      message: action === 'unlock' ? '检测到靠近车辆，正在自动解锁…' : '检测到远离车辆，正在自动锁车…',
+    });
+    void this.sendT03Action(action, true).then(sent => {
+      if (!sent) {
+        this.proximityFired = false;
+        this.proximityController.noteAttemptFailed(Date.now());
+      }
+    });
   }
 
   private async onNativeEvent(event: NativeBleEvent) {
@@ -302,10 +493,13 @@ class DigitalKeyEngine {
         devices.sort((a, b) => Number(b.t03Matched) - Number(a.t03Matched) || b.rssi - a.rssi);
         this.set({ devices });
         // T03 广播匹配本车 VIN 时按官方 App 行为自动连接（同一设备每次扫描只尝试一次）。
-        if (t03Matched && this.state.stage === 'scanning' && this.state.certificate && !this.t03AutoTried.has(device.id)) {
+        const autoScanning = this.state.stage === 'scanning' || (this.state.proximity.enabled && this.state.proximityMonitoring && this.state.stage !== 'connecting' && this.state.stage !== 'ready');
+        if (t03Matched && autoScanning && this.state.certificate && !this.t03AutoTried.has(device.id)) {
           this.t03AutoTried.add(device.id);
           setTimeout(() => {
-            if (this.state.stage === 'scanning') void this.connect(device.id);
+            if (this.state.stage === 'scanning' || (this.state.proximity.enabled && this.state.proximityMonitoring && this.state.stage !== 'connecting')) {
+              void this.connect(device.id);
+            }
           }, 60);
         }
         break;
@@ -327,9 +521,27 @@ class DigitalKeyEngine {
           this.session = null;
           this.frameBuffer.reset();
           this.t03Buffer.reset();
-          this.set({ profile: 't03', stage: 'ready', message: '已连接 T03 蓝牙（FFF0/FFF1），可以发送解锁/上锁指令' });
-          try { await LeapBle.setAutoReconnect({ enabled: true }); } catch { /* ignore */ }
-          this.startRssiTimer();
+          this.proximityController.resetSampling();
+          this.proximityFired = false;
+          this.proximityRetryDelay = 1_500;
+          this.proximityController.resume();
+          this.set({
+            profile: 't03', stage: 'ready',
+            proximityPaused: false,
+            message: this.state.proximity.enabled
+              ? '已连上车辆 · 正在感应距离'
+              : '已连接 T03 蓝牙（FFF0/FFF1），可以发送解锁/上锁指令',
+          });
+          if (this.state.proximity.enabled) {
+            // 无感模式由扫描 + 连接超时重试驱动，避免原生自动重连无限挂起。
+            try { await LeapBle.setAutoReconnect({ enabled: false }); } catch { /* ignore */ }
+            this.set({ proximityMonitoring: true });
+            this.startRssiTimer(1_000);
+            this.startNativeRssiPolling();
+          } else {
+            try { await LeapBle.setAutoReconnect({ enabled: true }); } catch { /* ignore */ }
+            this.startRssiTimer();
+          }
         } else {
           this.set({ profile: 'ffe', message: '已开启通知，正在握手认证…' });
           void this.startHandshake(true);
@@ -342,24 +554,40 @@ class DigitalKeyEngine {
         else void this.handleNotification(event.data);
         break;
       case 'rssi':
-        if (typeof event.rssi === 'number') this.set({ rssi: event.rssi });
+        if (typeof event.rssi === 'number') {
+          this.set({ rssi: event.rssi });
+          this.feedProximity(event.rssi);
+        }
         break;
       case 'disconnected':
         this.stopRssiTimer();
+        this.stopNativeRssiPolling();
+        this.proximityFired = false;
+        this.proximityController.resetSampling();
+        this.awaitingProximityReady = false;
         this.session = null;
         this.frameBuffer.reset();
         this.clearT03Pending();
         this.t03Buffer.reset();
         this.set({
           stage: 'disconnected', profile: 'unknown', rssi: null,
+          proximityManualLocked: this.proximityController.isManualLocked,
           message: event.message ? '蓝牙连接断开：' + event.message : '蓝牙连接已断开',
         });
+        if (this.state.proximity.enabled && this.state.active) {
+          this.set({ message: '已离开车辆蓝牙范围，靠近后会自动连接' });
+          this.scheduleProximityRetry();
+        }
         break;
       case 'connectFailed':
         this.stopRssiTimer();
+        this.stopNativeRssiPolling();
+        this.proximityFired = false;
+        this.awaitingProximityReady = false;
         this.session = null;
         this.clearT03Pending();
         this.set({ stage: 'error', message: '连接车辆蓝牙失败：' + (event.message || '请靠近车辆重试') });
+        if (this.state.proximity.enabled && this.state.active) this.scheduleProximityRetry();
         break;
       case 'reconnecting':
         this.set({ message: '连接断开，正在自动重连车辆蓝牙…' });
@@ -377,6 +605,7 @@ class DigitalKeyEngine {
 
   async startScan() {
     if (!this.state.supported) { this.set({ message: '蓝牙数字钥匙仅支持 iOS 原生 App' }); return; }
+    this.stopProximityRetry();
     await this.ensureListeners();
     try {
       await LeapBle.stopScan();
@@ -410,11 +639,13 @@ class DigitalKeyEngine {
 
   async connect(id: string) {
     const device = this.state.devices.find(item => item.id === id);
+    this.stopProximityRetry();
     this.clearScanTimers();
     try { await LeapBle.stopScan(); } catch { /* ignore */ }
     if (device) {
       this.patchEntry({ peripheralId: device.id, peripheralName: device.name, protocolMinor: device.minor });
     }
+    this.awaitingProximityReady = this.state.proximity.enabled;
     this.set({
       stage: 'connecting',
       connectedId: id,
@@ -427,12 +658,16 @@ class DigitalKeyEngine {
     try {
       await LeapBle.connect({ id });
     } catch (error) {
+      this.awaitingProximityReady = false;
       this.set({ stage: 'error', message: '连接失败：' + errorText(error) });
+      if (this.state.proximity.enabled) this.scheduleProximityRetry();
     }
   }
 
   async disconnect() {
+    this.stopProximityRetry();
     this.stopRssiTimer();
+    this.stopNativeRssiPolling();
     this.clearScanTimers();
     try { await LeapBle.setAutoReconnect({ enabled: false }); } catch { /* ignore */ }
     try { await LeapBle.disconnect(); } catch { /* ignore */ }
@@ -440,7 +675,10 @@ class DigitalKeyEngine {
     this.frameBuffer.reset();
     this.clearT03Pending();
     this.t03Buffer.reset();
-    this.set({ stage: 'disconnected', profile: 'unknown', rssi: null, message: '蓝牙连接已断开' });
+    this.proximityFired = false;
+    this.awaitingProximityReady = false;
+    this.proximityController.resetSampling();
+    this.set({ stage: 'disconnected', profile: 'unknown', rssi: null, proximityMonitoring: false, message: '蓝牙连接已断开' });
   }
 
   private async startHandshake(useReconnect: boolean) {
@@ -580,6 +818,10 @@ class DigitalKeyEngine {
   setOperationPin(pin: string | null | undefined) {
     this.operationPin = (pin ?? '').trim();
     this.set({ hasPin: !!this.operationPin });
+    if (this.state.proximity.enabled) {
+      if (this.operationPin) this.startProximityMonitoring();
+      else this.set({ message: '未读取到自动车控密码，请检查车辆密码设置' });
+    }
   }
 
   private clearT03Pending() {
@@ -609,7 +851,7 @@ class DigitalKeyEngine {
   }
 
   /** 发送一条 T03 指令：每次新建临时会话，帧为握手+指令合并（AA AE）。 */
-  private async sendT03Action(action: T03ActionName): Promise<boolean> {
+  private async sendT03Action(action: T03ActionName, auto = false): Promise<boolean> {
     const cert = this.state.certificate;
     if (!cert) {
       this.set({ message: '缺少蓝牙钥匙证书，请先同步云端证书' });
@@ -620,7 +862,7 @@ class DigitalKeyEngine {
       return false;
     }
     if (this.t03Pending) {
-      this.set({ message: '上一条蓝牙指令仍在等待车辆回执，请稍候' });
+      if (!auto) this.set({ message: '上一条蓝牙指令仍在等待车辆回执，请稍候' });
       return false;
     }
     const label = T03_ACTIONS[action].label;
@@ -637,11 +879,18 @@ class DigitalKeyEngine {
       this.t03Buffer.reset();
       const timer = setTimeout(() => {
         if (this.t03Pending?.session !== session) return;
+        const wasAuto = this.t03Pending.auto;
         this.clearT03Pending();
-        this.set({ message: `T03 蓝牙${label}指令超时，车辆未回执，请靠近车辆后重试` });
+        if (wasAuto) {
+          this.proximityFired = false;
+          this.proximityController.noteAttemptFailed(Date.now());
+          this.set({ message: `T03 自动${label}指令超时，车辆未回执，请靠近车辆后重试` });
+        } else {
+          this.set({ message: `T03 蓝牙${label}指令超时，车辆未回执，请靠近车辆后重试` });
+        }
       }, 12_000);
-      this.t03Pending = { session, action, timer };
-      this.set({ message: `已发送${label}指令，等待车辆回执…` });
+      this.t03Pending = { session, action, timer, auto };
+      if (!auto) this.set({ message: `已发送${label}指令，等待车辆回执…` });
       try {
         await this.writeFrame(frame);
       } catch (error) {
@@ -650,7 +899,7 @@ class DigitalKeyEngine {
       }
       return true;
     } catch (error) {
-      this.set({ message: `T03 蓝牙${label}指令发送失败：` + errorText(error) });
+      if (!auto) this.set({ message: `T03 蓝牙${label}指令发送失败：` + errorText(error) });
       return false;
     }
   }
@@ -678,11 +927,36 @@ class DigitalKeyEngine {
       if (this.t03Pending !== pending) continue;
       this.clearT03Pending();
       const label = T03_ACTIONS[pending.action].label;
+      const isLock = pending.action === 'lock';
+      const isUnlock = pending.action === 'unlock';
+      if (pending.auto) {
+        this.proximityFired = false;
+        const now = Date.now();
+        if (isLock || isUnlock) this.proximityController.onResult(isLock ? 'lock' : 'unlock', result.ok, now);
+        if (result.ok) {
+          this.set({
+            ...(isLock ? { doorState: 'locked' as const } : { doorState: 'unlocked' as const }),
+            lastReceipt: pending.auto ? `自动感应：${isUnlock ? '已靠近自动解锁' : '已远离自动锁车'}` : `车辆已确认${label}（response=${result.response}）`,
+            message: isUnlock ? '已靠近自动解锁' : '已远离自动锁车',
+            proximityPaused: this.proximityController.isPaused,
+            proximityManualLocked: this.proximityController.isManualLocked,
+          });
+        } else {
+          this.set({
+            lastReceipt: `车辆拒绝自动控车：${JSON.stringify(result.raw)}`,
+            message: '车辆拒绝了自动控车，已暂停感应；请检查车辆密码后重试',
+            proximityPaused: true,
+          });
+        }
+        continue;
+      }
       if (result.ok) {
-        const isLock = pending.action === 'lock';
-        const isUnlock = pending.action === 'unlock';
+        if (isLock) this.proximityController.markManualLock(Date.now());
+        else if (isUnlock) this.proximityController.markManualUnlock(Date.now());
         this.set({
           ...(isLock ? { doorState: 'locked' as const } : isUnlock ? { doorState: 'unlocked' as const } : {}),
+          proximityPaused: this.proximityController.isPaused,
+          proximityManualLocked: this.proximityController.isManualLocked,
           lastReceipt: `车辆已确认${label}（response=${result.response}）`,
           message: isUnlock ? '车辆已确认解锁' : isLock ? '车辆已确认上锁' : `车辆已确认${label}`,
         });
@@ -700,10 +974,11 @@ class DigitalKeyEngine {
     try { await LeapBle.readRssi(); } catch { /* ignore */ }
   }
 
-  private startRssiTimer() {
+  private startRssiTimer(intervalMs = 1_500) {
     this.stopRssiTimer();
+    this.rssiIntervalMs = intervalMs;
     void this.refreshRssi();
-    this.rssiTimer = setInterval(() => { void this.refreshRssi(); }, 1500);
+    this.rssiTimer = setInterval(() => { void this.refreshRssi(); }, this.rssiIntervalMs);
   }
   private stopRssiTimer() {
     if (this.rssiTimer) clearInterval(this.rssiTimer);

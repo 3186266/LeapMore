@@ -29,6 +29,8 @@ import { Icon } from './ui/Icon';
 import { Sheet, SheetButtons } from './ui/components';
 import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
+import { digitalKeyEngine } from './data/digitalKey/engine';
+import { operationAuth, readOperationPin, validOperationPin } from './platform/operationAuth';
 
 const tabs = [
   ['/home', '车辆', 'car'], ['/records', '行程', 'route'], ['/charging', '充电', 'plug'], ['/mine', '我的', 'user'],
@@ -219,9 +221,38 @@ function Screen() {
     {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.ha.config?.url : 'cloud:' + m.profileScope} account={expiredAccount} />}
   </div>;
 }
+/** 全局桥接：让蓝牙数字钥匙在任意页面/后台保持已配置状态，并在已开启 T03 自动感应时持续工作。 */
+function DigitalKeyBridge() {
+  const m = useModelContext();
+  const vin = m.vehicle?.vin ?? '';
+  const accountId = m.cloudAccountId;
+  const deviceId = m.cloudDeviceId;
+  const active = Capacitor.isNativePlatform() && m.mode === 'cloud' && !!m.client && !!vin && !!accountId && !!deviceId && !m.expired;
+  useEffect(() => {
+    digitalKeyEngine.configure({ vin, accountId, deviceId, active });
+  }, [vin, accountId, deviceId, active]);
+  useEffect(() => {
+    let live = true;
+    const scope = m.operationScope;
+    if (!active || !scope) return;
+    void (async () => {
+      try {
+        const auth = await operationAuth(scope);
+        if (!live || auth.mode === 'verify' || !auth.saved) return;
+        const saved = await readOperationPin(scope, 'saved');
+        if (live && saved && validOperationPin(saved) && !digitalKeyEngine.getState().hasPin) {
+          digitalKeyEngine.setOperationPin(saved);
+        }
+      } catch { /* 读取失败时由用户在数字钥匙页手动输入 */ }
+    })();
+    return () => { live = false; };
+  }, [active, m.operationScope]);
+  return null;
+}
+
 export default function App({ widgetControl }: { widgetControl: WidgetControlRequest | null }) {
   if (widgetControl) return <CommandProvider onClose={widgetBridge.closeControl}><ControlsProvider>
     <WidgetControl request={widgetControl} />
   </ControlsProvider></CommandProvider>;
-  return <CommandProvider><ControlsProvider><VehicleVisualProvider><NativeLinks /><PublishWidget /><PublishQuickControls /><AppUpdateProvider><Screen /></AppUpdateProvider></VehicleVisualProvider></ControlsProvider></CommandProvider>;
+  return <CommandProvider><ControlsProvider><VehicleVisualProvider><DigitalKeyBridge /><NativeLinks /><PublishWidget /><PublishQuickControls /><AppUpdateProvider><Screen /></AppUpdateProvider></VehicleVisualProvider></ControlsProvider></CommandProvider>;
 }
