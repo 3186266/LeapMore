@@ -30,7 +30,7 @@ import { deleteDataset, readDataset, updateDataset } from '../data/localDatabase
 import { clearLegacyPhoneRecording, hasBackgroundRecorder } from '../platform/recorder';
 import { failureFacts, failureLabels } from '../data/serviceFailure';
 import { readFailure, rememberFailure } from '../data/readDiagnostics';
-import { clearCloud, cloudClient, loadCloudSession, rememberCloudVehicles } from './account/session';
+import { clearCloud, cloudClient, loadCloudSession, readLastRenew, rememberCloudVehicles } from './account/session';
 import { widgetBridge } from '../platform/widgets';
 import { favoriteScope } from '../data/favoriteScope';
 import { forgetOperationPin } from '../platform/operationAuth';
@@ -129,11 +129,33 @@ function useModel(widgetControl: boolean) {
   }, [mode, cloud]);
   const client = useMemo(() => mode === 'cloud' && cloud ? cloudClient(cloud) : null, [mode, cloud]);
   const profileScope = mode === 'cloud' && cloud ? 'cloud:' + cloud.account.userId : mode ?? 'local';
+  const renewGuard = useRef(0);
   const cloudVehicles = useQuery({
     queryKey: ['cloud', 'vehicles', cloud?.deviceId, cloud?.account.userId],
-    enabled: !!client, networkMode: 'always', queryFn: async ({ signal }) => {
+    enabled: !!client && !cloudExpired, networkMode: 'always', queryFn: async ({ signal }) => {
+      const remember = (error: unknown) => { if (!signal.aborted) rememberFailure(profileScope, 'list', error); };
       try { return await client!.getVehicles(); }
-      catch (error) { if (!signal.aborted) rememberFailure(profileScope, 'list', error); throw error; }
+      catch (error) {
+        remember(error);
+        if (!(error instanceof CloudSessionExpired) || Date.now() - renewGuard.current < 12_000) throw error;
+        // 车辆列表返回会话失效时先强制续期一次再重试，避免界面停在「会话失效」错误。
+        renewGuard.current = Date.now();
+        let next: LiveVehicles | null;
+        try { next = await loadCloudSession(true); }
+        catch (renewError) {
+          remember(renewError);
+          const kind = failureFacts(renewError).kind;
+          // 网络问题保留会话等待下次重试；凭据类失败直接引导重新登录。
+          if (['dns', 'tls', 'connection', 'timeout', 'transport', 'request'].includes(kind)) throw renewError;
+          setCloudExpired(true);
+          throw error;
+        }
+        signal.throwIfAborted();
+        if (!next) { setCloudExpired(true); throw error; }
+        setCloud(current => current && current.account.userId === next.account.userId && current.deviceId === next.deviceId ? next : current);
+        try { return await cloudClient(next).getVehicles(); }
+        catch (retryError) { remember(retryError); throw retryError; }
+      }
     }, staleTime: 60_000,
   });
   useEffect(() => {
@@ -307,11 +329,23 @@ function useModel(widgetControl: boolean) {
   useEffect(() => {
     if (mode !== 'cloud' || !sessionError) return;
     let live = true;
+    if (Date.now() - renewGuard.current < 12_000) {
+      // 刚续期仍被判会话失效：不再循环续期，直接要求重新登录。
+      setCloudExpired(true);
+      return;
+    }
+    renewGuard.current = Date.now();
     void loadCloudSession(true).then(session => {
       if (!live) return;
       if (session) { setCloud(session); setCloudExpired(false); void qc.invalidateQueries({ queryKey: ['cloud'] }); }
       else setCloudExpired(true);
-    }).catch(error => { if (live && error instanceof CloudSessionExpired) setCloudExpired(true); });
+    }).catch(error => {
+      if (!live) return;
+      const kind = failureFacts(error).kind;
+      // 网络类失败保留本机会话与缓存，稍后自动重试；其余续期失败说明凭据已失效，直接引导重新登录。
+      if (['dns', 'tls', 'connection', 'timeout', 'transport', 'request'].includes(kind)) return;
+      setCloudExpired(true);
+    });
     return () => { live = false; };
   }, [mode, sessionError]);
   const lastHABackgroundCheck = useRef({ url: '', at: 0 });
@@ -586,6 +620,7 @@ function useModel(widgetControl: boolean) {
     cloudDiagnostics: {
       listStatus: cloudVehicles.status, listLastSuccess: cloudVehicles.dataUpdatedAt, listFailure: () => readFailure(profileScope, 'list'),
       stateStatus: cloudState.status, stateLastSuccess: cloudState.dataUpdatedAt, stateFailure: () => readFailure(cloudKey, 'state'),
+      sessionRenew: () => readLastRenew(),
       readList: async () => {
         const result = await cloudVehicles.refetch({ cancelRefetch: false, throwOnError: true });
         return { result: '成功 · ' + (result.data?.length ?? 0) + ' 辆授权车辆' };

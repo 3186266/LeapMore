@@ -1,4 +1,5 @@
-import type { LoginStage } from '../../data/serviceFailure';
+import { failureFacts } from '../../data/serviceFailure';
+import type { FailureKind, LoginStage } from '../../data/serviceFailure';
 import { CloudSessionExpired, connectLive, exchangeCarToken, LiveVehicleClient, refreshAccountToken } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
 import type { Vehicle } from '../../data/types';
@@ -8,6 +9,11 @@ const key = 'leapmotor-session';
 let generation = 0;
 let writes = Promise.resolve();
 let renewal: Promise<LiveVehicles | null> | undefined;
+export interface SessionRenewRecord { at: string; ok: boolean; kind?: FailureKind; httpStatus?: number; businessCode?: number }
+let lastRenew: SessionRenewRecord | null = null;
+let lastRenewOkAt = 0;
+export const readLastRenew = () => lastRenew;
+export const readLastRenewOkAt = () => lastRenewOkAt;
 
 export const hasCloudSession = async () => !!await secureGet<LiveVehicles>(key);
 
@@ -38,24 +44,36 @@ export async function loadCloudSession(force = false, checkIn?: { rejectedToken?
 }
 
 async function renew(stored: LiveVehicles, expected: number, refreshAccount: boolean) {
-  let account = !refreshAccount && stored.account.expiresAt > Date.now() + 60_000
-    ? stored.account : await refreshAccountToken(stored.account, stored.deviceId);
-  let car;
-  try { car = await exchangeCarToken(account, stored.deviceId); }
-  catch (error) {
-    if (!(error instanceof CloudSessionExpired) || account !== stored.account) throw error;
-    account = await refreshAccountToken(account, stored.deviceId);
-    car = await exchangeCarToken(account, stored.deviceId);
+  try {
+    let account = !refreshAccount && stored.account.expiresAt > Date.now() + 60_000
+      ? stored.account : await refreshAccountToken(stored.account, stored.deviceId);
+    let car;
+    try { car = await exchangeCarToken(account, stored.deviceId); }
+    catch (error) {
+      if (!(error instanceof CloudSessionExpired) || account !== stored.account) throw error;
+      account = await refreshAccountToken(account, stored.deviceId);
+      car = await exchangeCarToken(account, stored.deviceId);
+    }
+    let session = { ...stored, car, account };
+    await writeSession(async () => {
+      if (generation !== expected) return;
+      const latest = await secureGet<LiveVehicles>(key);
+      if (generation !== expected) return;
+      if (latest?.deviceId === stored.deviceId && latest.account.userId === stored.account.userId) session = { ...session, vehicles: latest.vehicles };
+      await secureSet(key, session);
+    });
+    lastRenew = { at: new Date().toISOString(), ok: true };
+    lastRenewOkAt = Date.now();
+    return generation === expected ? session : null;
+  } catch (error) {
+    const facts = failureFacts(error);
+    lastRenew = {
+      at: new Date().toISOString(), ok: false, kind: facts.kind,
+      ...(facts.httpStatus !== undefined ? { httpStatus: facts.httpStatus } : {}),
+      ...(facts.businessCode !== undefined ? { businessCode: facts.businessCode } : {}),
+    };
+    throw error;
   }
-  let session = { ...stored, car, account };
-  await writeSession(async () => {
-    if (generation !== expected) return;
-    const latest = await secureGet<LiveVehicles>(key);
-    if (generation !== expected) return;
-    if (latest?.deviceId === stored.deviceId && latest.account.userId === stored.account.userId) session = { ...session, vehicles: latest.vehicles };
-    await secureSet(key, session);
-  });
-  return generation === expected ? session : null;
 }
 
 export function cloudClient(session: LiveVehicles) {
@@ -76,6 +94,8 @@ export async function authorizeCloud(phone: string, code: string, deviceId: stri
   generation++;
   renewal = undefined;
   await writeSession(() => secureSet(key, session));
+  lastRenew = null;
+  lastRenewOkAt = Date.now();
   return session;
 }
 export function clearCloud() {
