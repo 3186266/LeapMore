@@ -19,6 +19,7 @@ import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
 import { TariffSheet } from '../records/pages';
 import { readWidgetSyncIssue } from '../../platform/widgets';
+import { companionDays, dateInputValue, daysSinceDate } from '../../data/companionDays';
 
 type Tone = 'violet' | 'blue' | 'green' | 'amber' | 'pink' | 'gray';
 
@@ -43,13 +44,17 @@ export function Mine() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { key } = useAmapKey();
-  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'amap' | 'demo' | 'greeting' | 'carimage' | 'tariff' | 'cache' | 'refresh' | null>(null);
+  const [sheet, setSheet] = useState<'logout' | 'about' | 'reward' | 'privacy' | 'amap' | 'demo' | 'greeting' | 'carimage' | 'tariff' | 'cache' | 'refresh' | 'purchase' | null>(null);
   const [note, setNote] = useState('');
   const close = () => { setSheet(null); setNote(''); };
   const [greeting, setGreeting] = useSetting<string>('homeGreeting', '尊贵的零跑车主');
   const [carImage, setCarImage] = useSetting<string>('homeCarImage', '');
   const [bgText] = useSetting<string>('widgetBgText', 'LEAP');
   const [sinceMap, setSinceMap] = useSetting<Record<string, number>>('vehicleSince', {});
+  const [purchaseMap, setPurchaseMap] = useSetting<Record<string, string>>('vehiclePurchaseDate', {});
+  const [cloudDays, setCloudDays] = useState<number | null>(null);
+  const [purchaseDraft, setPurchaseDraft] = useState('');
+  const [purchaseNote, setPurchaseNote] = useState('');
   const [autoRefresh, setAutoRefresh] = useSetting<boolean>('autoRefresh', true);
   const [refreshSeconds, setRefreshSeconds] = useSetting<number>('refreshSeconds', 30);
   const [longPress, setLongPress] = useSetting<boolean>('longPressConfirm', false);
@@ -72,7 +77,47 @@ export function Mine() {
     setSinceMap(previous => previous[sinceKey] ? previous : { ...previous, [sinceKey]: Date.now() });
   }, [sinceKey, !!vehicle]);
   const since = sinceMap[sinceKey];
-  const days = since ? Math.max(1, Math.floor((Date.now() - since) / 86_400_000) + 1) : null;
+  const vehicleId = vehicle?.id ?? '';
+  // 零跑里程接口返回的 deliveryDays 即购车（交付）至今的天数，作为官方的「已陪伴」来源。
+  useEffect(() => {
+    setCloudDays(null);
+    const client = m.client;
+    if (!vehicleId || !client || m.mode !== 'cloud' || m.expired) return;
+    let live = true;
+    void client.getDeliveryDays(vehicleId).then(value => { if (live) setCloudDays(value); }).catch(() => {});
+    return () => { live = false; };
+  }, [vehicleId, m.client, m.mode, m.expired, m.profileScope]);
+  const purchaseDate = sinceKey ? purchaseMap[sinceKey] ?? '' : '';
+  const companion = companionDays({ purchaseDate, cloudDays, since });
+  const days = companion.days;
+  const officialDays = typeof cloudDays === 'number' && cloudDays >= 0 ? Math.max(1, Math.round(cloudDays)) : null;
+  const daysSource = companion.source === 'purchase' ? '按购车日期 ' + purchaseDate + ' 计算'
+    : companion.source === 'cloud' ? '自动读取零跑交付天数（购车至今）'
+    : '按本机首次使用起算，可点击设置购车日期';
+  function openPurchase() {
+    setPurchaseDraft(purchaseDate);
+    setPurchaseNote('');
+    setSheet('purchase');
+  }
+  function savePurchase() {
+    const clean = purchaseDraft.trim();
+    if (daysSinceDate(clean) === null) { setPurchaseNote('请选择今天或更早的有效购车日期'); return; }
+    if (!sinceKey) return;
+    setPurchaseMap(previous => ({ ...previous, [sinceKey]: clean }));
+    setSheet(null);
+    m.setToast('购车日期已保存');
+  }
+  function clearPurchase() {
+    if (!sinceKey) return;
+    setPurchaseMap(previous => {
+      if (!(sinceKey in previous)) return previous;
+      const next = { ...previous };
+      delete next[sinceKey];
+      return next;
+    });
+    setSheet(null);
+    m.setToast('已改为自动计算陪伴天数');
+  }
   const capacity = m.energySettings.capacityKwh;
   const modelLine = [vehicle?.model, vehicle?.year ? vehicle.year + '款' : '', vehicle?.carType].filter(Boolean).join(' · ');
   const powertrain = m.powertrainInfo.type === 'reev' ? '增程' : '纯电';
@@ -129,7 +174,10 @@ export function Mine() {
     <section className="v14-card v14-mine-card">
       <CardTitle icon="car" tone="blue">我的零跑</CardTitle>
       <div className="v14-days">
-        <span>已陪伴 <b className="num">{days === null ? '—' : days}</b> 天</span>
+        <button type="button" className="v14-days-count" aria-label="设置购车日期" title={daysSource} onClick={openPurchase}>
+          <span>已陪伴 <b className="num">{days === null ? '—' : days}</b> 天</span>
+          <Icon name="edit" size={12} />
+        </button>
         <span className="v14-chip blue">{powertrain}</span>
       </div>
       <div className="v14-model-line">{modelLine || '车辆信息读取中…'}</div>
@@ -243,6 +291,14 @@ export function Mine() {
       <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
     {sheet === 'privacy' && <Sheet title="隐私与免责声明" close={close}><p className="confirm-desc">LeapMore 是非官方客户端，与零跑汽车及其关联公司无关。账号凭据只保存在本机安全存储，所有车况与控车请求直接发往官方服务。</p>
       <p className="confirm-desc">系统版本将授权凭据保存在平台安全存储。脱敏 CSV 只包含日期与记录摘要。</p><button className="btn ghost" onClick={close}>关闭</button></Sheet>}
+    {sheet === 'purchase' && <Sheet title="购车日期" sub="用于计算「已陪伴」天数" close={close} showClose>
+      <div className="field"><input type="date" aria-label="购车日期" max={dateInputValue()} value={purchaseDraft}
+        onChange={event => setPurchaseDraft(event.target.value)} /></div>
+      <p className="tiny muted">当前：{daysSource}。{officialDays !== null ? '零跑返回的交付天数为 ' + officialDays + ' 天，不设置购车日期时自动使用。' : ''}</p>
+      {purchaseNote && <p className="tiny muted" role="status">{purchaseNote}</p>}
+      <SheetButtons cancel={close} label="保存购车日期" action={savePurchase} />
+      {purchaseDate && <button type="button" className="btn ghost sm" onClick={clearPurchase}>清除购车日期（恢复自动）</button>}
+    </Sheet>}
     {sheet === 'refresh' && <Sheet title="刷新间隔" sub="主动刷新开启时，按此间隔查询车况" close={close} showClose>
       <div className="v14-menu">
         {[15, 30, 60, 120].map(sec => <button key={sec} type="button" className={'v14-menu-row' + (refreshSeconds === sec ? ' on' : '')}

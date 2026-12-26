@@ -956,6 +956,17 @@ export class LiveVehicleClient implements VehicleClient {
     if (!res && rows.every(row => row.kwh === null)) throw new Error('暂时无法读取零跑云能耗。');
     return rows.reverse();
   }
+  /** 零跑里程接口返回的交付天数（购车至今），不带时间范围时只返回总里程与 deliveryDays；取不到返回 null。 */
+  async getDeliveryDays(vehicleId: string): Promise<number | null> {
+    const vin = await this.resolveVin(vehicleId);
+    const response = await this.carGet('v3/api/drivingrecord/mileage/energy/detail', { vin }, vin, true).catch(error => {
+      if (error instanceof CloudSessionExpired) throw error;
+      return null;
+    });
+    const data = record(response?.data);
+    const days = num(data.deliveryDays);
+    return days !== null && days >= 0 ? days : null;
+  }
   async getMileageSummary(vehicleId: string, signal: AbortSignal) {
     const vin = await this.resolveVin(vehicleId);
     const end = Date.now(), monthStart = periodStart('month', end);

@@ -19,6 +19,7 @@ import {
   DEFAULT_PROXIMITY_SETTINGS, T03ProximityController, sanitizeProximity,
   type ProximityAction, type T03ProximitySettings,
 } from './proximity';
+import { cloudDoorState, storedDoorState, type DoorLockState } from './doorState';
 
 interface NativeBleEvent {
   type: 'state' | 'discovered' | 'connected' | 'connectFailed' | 'ready' | 'data' | 'rssi' | 'disconnected' | 'restored' | 'error' | 'txDone' | 'txError' | 'reconnecting';
@@ -95,7 +96,7 @@ export interface DigitalKeyState {
   proximityManualLocked: boolean;
   certificate: DigitalKeyCertificate | null;
   passive: BlePassiveConfiguration;
-  doorState: 'unknown' | 'locked' | 'unlocked';
+  doorState: DoorLockState;
   lastReceipt: string;
   vin: string;
   accountId: string;
@@ -114,6 +115,9 @@ interface StoredDigitalKey {
   passive?: BlePassiveConfiguration;
   protocolMinor?: number;
   proximity?: T03ProximitySettings;
+  /** 最近一次蓝牙确认的门锁状态与时间，重启 App 后仍保留显示。 */
+  doorState?: DoorLockState;
+  doorStateAt?: number;
 }
 
 const STORE_KEY = 'digitalKey.v1';
@@ -149,6 +153,8 @@ class DigitalKeyEngine {
   private t03Buffer = new T03FrameBuffer();
   private t03Pending: T03Pending | null = null;
   private operationPin = '';
+  /** 云端车况里的门锁状态；本机尚无蓝牙回执时作为「最近门锁状态」初始值。 */
+  private cloudLocked: 'locked' | 'unlocked' | null = null;
   private t03AutoTried = new Set<string>();
   private proximityController = new T03ProximityController();
   private proximityFired = false;
@@ -221,6 +227,7 @@ class DigitalKeyEngine {
       this.t03Buffer.reset();
       this.t03AutoTried.clear();
       this.operationPin = '';
+      this.cloudLocked = null;
       this.proximityController.reset();
       this.proximityFired = false;
       this.proximityRetryDelay = 1_500;
@@ -237,7 +244,7 @@ class DigitalKeyEngine {
       patch.connectedName = '';
       patch.rssi = null;
       patch.devices = [];
-      patch.doorState = 'unknown';
+      patch.doorState = storedDoorState(entry.doorState);
       patch.protocolMinor = entry.protocolMinor ?? 8;
       patch.stage = 'idle';
       patch.message = entry.cert ? '已加载本机蓝牙钥匙证书，可扫描连接车辆' : '尚未同步蓝牙钥匙证书，请先点「同步云端证书」';
@@ -271,6 +278,17 @@ class DigitalKeyEngine {
     } catch (error) {
       this.set({ message: '读取蓝牙状态失败：' + errorText(error) });
     }
+  }
+
+  /** 云端车况中的门锁状态：本机尚无蓝牙回执记录时作为「最近门锁状态」初始值并随车况更新。 */
+  applyCloudLockState(locked: boolean | null | undefined) {
+    if (locked !== true && locked !== false) { this.cloudLocked = null; return; }
+    this.cloudLocked = locked ? 'locked' : 'unlocked';
+    const next = cloudDoorState(readEntry(this.state.vin).doorState, locked);
+    if (next && this.state.doorState !== next) this.set({ doorState: next });
+  }
+  private rememberDoorState(door: 'locked' | 'unlocked') {
+    this.patchEntry({ doorState: door, doorStateAt: Date.now() });
   }
 
   setSyncing(syncing: boolean) { this.set({ syncing }); }
@@ -511,7 +529,6 @@ class DigitalKeyEngine {
           connectedId: event.id ?? this.state.connectedId,
           connectedName: event.name || this.state.connectedName || '零跑车辆',
           message: '已连接车辆蓝牙，正在发现服务（FFF0/FFF1 或 FFFE/FFF2）…',
-          doorState: 'unknown',
         });
         break;
       case 'ready': {
@@ -653,7 +670,6 @@ class DigitalKeyEngine {
       protocolMinor: device?.minor ?? this.state.protocolMinor,
       rssi: null,
       message: '正在连接车辆蓝牙…',
-      doorState: 'unknown',
     });
     try {
       await LeapBle.connect({ id });
@@ -742,7 +758,7 @@ class DigitalKeyEngine {
     switch (event.kind) {
       case 'authenticated': {
         const minor = this.state.protocolMinor;
-        this.set({ stage: 'ready', message: '蓝牙钥匙认证通过，可以近场解锁/上锁', doorState: 'unknown' });
+        this.set({ stage: 'ready', message: '蓝牙钥匙认证通过，可以近场解锁/上锁' });
         this.patchEntry({
           peripheralId: this.state.connectedId,
           peripheralName: this.state.connectedName,
@@ -770,6 +786,7 @@ class DigitalKeyEngine {
           this.set({ lastReceipt: `收到门锁事件：source=${event.triggerSource} action=${event.action}` });
           break;
         }
+        this.rememberDoorState(lock ? 'locked' : 'unlocked');
         this.set({
           doorState: lock ? 'locked' : 'unlocked',
           lastReceipt: lock ? '车辆已确认上锁' : '车辆已确认解锁',
@@ -934,8 +951,9 @@ class DigitalKeyEngine {
         const now = Date.now();
         if (isLock || isUnlock) this.proximityController.onResult(isLock ? 'lock' : 'unlock', result.ok, now);
         if (result.ok) {
+          if (isLock || isUnlock) this.rememberDoorState(isLock ? 'locked' : 'unlocked');
           this.set({
-            ...(isLock ? { doorState: 'locked' as const } : { doorState: 'unlocked' as const }),
+            ...(isLock ? { doorState: 'locked' as const } : isUnlock ? { doorState: 'unlocked' as const } : {}),
             lastReceipt: pending.auto ? `自动感应：${isUnlock ? '已靠近自动解锁' : '已远离自动锁车'}` : `车辆已确认${label}（response=${result.response}）`,
             message: isUnlock ? '已靠近自动解锁' : '已远离自动锁车',
             proximityPaused: this.proximityController.isPaused,
@@ -953,6 +971,7 @@ class DigitalKeyEngine {
       if (result.ok) {
         if (isLock) this.proximityController.markManualLock(Date.now());
         else if (isUnlock) this.proximityController.markManualUnlock(Date.now());
+        if (isLock || isUnlock) this.rememberDoorState(isLock ? 'locked' : 'unlocked');
         this.set({
           ...(isLock ? { doorState: 'locked' as const } : isUnlock ? { doorState: 'unlocked' as const } : {}),
           proximityPaused: this.proximityController.isPaused,

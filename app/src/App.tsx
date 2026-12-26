@@ -247,6 +247,13 @@ function DigitalKeyBridge() {
     })();
     return () => { live = false; };
   }, [active, m.operationScope]);
+  // 用云端车况的门锁状态补全「最近门锁状态」：本机没有蓝牙回执记录时显示当前车况的锁止状态。
+  const cloudLocked = m.current.locked;
+  const keyVehicle = m.vehicle?.id ?? '';
+  useEffect(() => {
+    if (!active || !keyVehicle) return;
+    digitalKeyEngine.applyCloudLockState(cloudLocked);
+  }, [active, keyVehicle, cloudLocked]);
   return null;
 }
 

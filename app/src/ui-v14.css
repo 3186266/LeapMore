@@ -381,7 +381,10 @@ html[data-theme="dark"] .v14-seals-chips .v14-chip.warn { background: rgba(240, 
 .settings-page.v14-page { gap: 10px; }
 .v14-mine-card { padding-bottom: 8px; }
 .v14-days { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
-.v14-days > span:first-child { font-size: 23px; font-weight: 800; letter-spacing: -.4px; color: var(--text); }
+.v14-days > :first-child { font-size: 23px; font-weight: 800; letter-spacing: -.4px; color: var(--text); }
+.v14-days-count { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+.v14-days-count svg { color: var(--text2); }
+.v14-days-count:active { opacity: .65; }
 .v14-days b { font-size: 25px; font-weight: 800; }
 .v14-days .v14-chip { height: 26px; padding: 0 11px; font-size: 12px; }
 .v14-model-line { margin-top: 4px; font-size: 12.5px; color: var(--text2); }
