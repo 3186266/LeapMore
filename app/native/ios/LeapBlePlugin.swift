@@ -3,7 +3,9 @@ import CoreBluetooth
 import Foundation
 
 /// 通用 BLE GATT 桥：只负责扫描/连接/订阅/分片写入/读 RSSI，协议与加解密全部在 JS 侧完成。
-/// 对应零跑蓝牙数字钥匙服务 FFFE / 特征 FFF2（Notify + Write）。
+/// 支持两种服务布局：
+///  - T03：服务 FFF0 / 特征 FFF1（Notify + Write），广播厂商数据 0xAAFF 前 8 字节为 MD5(VIN)[8..16]；
+///  - FFFE：服务 FFFE / 特征 FFF2（Notify + Write）。
 @objc(LeapBlePlugin)
 final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapBlePlugin"
@@ -12,8 +14,10 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         "status", "startScan", "stopScan", "connect", "disconnect", "readRssi", "write", "setAutoReconnect",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
-    private let serviceUUID = CBUUID(string: "0000FFFE-0000-1000-8000-00805F9B34FB")
-    private let characteristicUUID = CBUUID(string: "0000FFF2-0000-1000-8000-00805F9B34FB")
+    private let t03ServiceUUID = CBUUID(string: "0000FFF0-0000-1000-8000-00805F9B34FB")
+    private let t03CharacteristicUUID = CBUUID(string: "0000FFF1-0000-1000-8000-00805F9B34FB")
+    private let ffeServiceUUID = CBUUID(string: "0000FFFE-0000-1000-8000-00805F9B34FB")
+    private let ffeCharacteristicUUID = CBUUID(string: "0000FFF2-0000-1000-8000-00805F9B34FB")
     private let restoreIdentifier = "com.leapmore.app.ble.central"
 
     private var central: CBCentralManager?
@@ -21,6 +25,7 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
     private var scanCall: CAPPluginCall?
     private var activePeripheral: CBPeripheral?
     private var controlCharacteristic: CBCharacteristic?
+    private var activeProfile = "ffe"
     private var targetIdentifier: UUID?
     private var autoReconnect = false
     private var userDisconnected = false
@@ -86,7 +91,8 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         userDisconnected = false
         peripherals.removeAll()
         manager.stopScan()
-        manager.scanForPeripherals(withServices: [serviceUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        // 同时扫描 T03 的 FFF0 与新协议的 FFFE 服务。
+        manager.scanForPeripherals(withServices: [t03ServiceUUID, ffeServiceUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         scanCall = call
         call.resolve(["ok": true])
         // 扫描由 JS 侧定时 stopScan 控制；这里无限扫描直到显式停止。
@@ -124,6 +130,7 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         peripherals[uuid] = target
         activePeripheral = target
         controlCharacteristic = nil
+        activeProfile = "ffe"
         resetWriteState()
         target.delegate = self
         manager.connect(target, options: nil)
@@ -174,7 +181,8 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         let canWrite = characteristic.properties.contains(.write)
         writeType = canWrite ? .withResponse : .withoutResponse
         let mtu = max(peripheral.maximumWriteValueLength(for: writeType), 20)
-        let chunkSize = min(max(mtu, 20), 180)
+        // 与官方 App 对齐：分片上限 160 字节（T03）且不小于 20（FFFE 通用）。
+        let chunkSize = min(mtu, 160)
         var chunks: [Data] = []
         var offset = 0
         while offset < data.count {
@@ -255,6 +263,37 @@ final class LeapBlePlugin: CAPPlugin, CAPBridgedPlugin {
         reconnectWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
+
+    // MARK: - 服务/特征选择与就绪回调
+
+    private func beginNotify(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic, profile: String) {
+        activeProfile = profile
+        controlCharacteristic = characteristic
+        let canNotify = characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate)
+        if !canNotify {
+            // 对应官方 App 的「无 CCCD 直接写」路径：不强行开启通知，直接允许写入。
+            emitReady(peripheral, characteristic, profile: profile)
+            return
+        }
+        peripheral.setNotifyValue(true, for: characteristic)
+    }
+
+    private func emitReady(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic, profile: String) {
+        var properties: [String] = []
+        if characteristic.properties.contains(.write) { properties.append("write") }
+        if characteristic.properties.contains(.writeWithoutResponse) { properties.append("writeWithoutResponse") }
+        if characteristic.properties.contains(.notify) { properties.append("notify") }
+        if characteristic.properties.contains(.indicate) { properties.append("indicate") }
+        emit([
+            "type": "ready",
+            "profile": profile,
+            "id": peripheral.identifier.uuidString,
+            "characteristic": characteristic.uuid.uuidString,
+            "properties": properties,
+            "mtu": peripheral.maximumWriteValueLength(for: .withResponse),
+            "maxWithoutResponse": peripheral.maximumWriteValueLength(for: .withoutResponse),
+        ])
+    }
 }
 
 extension LeapBlePlugin: CBCentralManagerDelegate {
@@ -272,12 +311,13 @@ extension LeapBlePlugin: CBCentralManagerDelegate {
             first.delegate = self
             activePeripheral = first
             targetIdentifier = first.identifier
-            emit(["type": "restored", "id": first.identifier.uuidString, "name": first.name ?? "零跑车辆"])
+            emit(["type": "restored", "id": first.identifier.uuidString, "name": first.name ?? "未知蓝牙设备"])
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let uuidStrings = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map { $0.uuidString.lowercased() } ?? []
+        let manufacturer = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data)?.base64EncodedString() ?? ""
         var minor: Int?
         let regex = try? NSRegularExpression(pattern: "^000001([0-9a-f]{2})-0000-1000-8000-00805f9b34fb$", options: [.caseInsensitive])
         for uuid in uuidStrings {
@@ -287,25 +327,31 @@ extension LeapBlePlugin: CBCentralManagerDelegate {
                 break
             }
         }
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? peripheral.name ?? "零跑车辆"
+        let localName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let peripheralName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = !localName.isEmpty ? localName : (!peripheralName.isEmpty ? peripheralName : "未知蓝牙设备")
         peripherals[peripheral.identifier] = peripheral
-        emit([
+        var payload: [String: Any] = [
             "type": "discovered",
             "id": peripheral.identifier.uuidString,
-            "name": name.isEmpty ? "零跑车辆" : name,
+            "name": name,
             "rssi": RSSI.intValue,
             "minor": minor ?? 8,
             "hasMinor": minor != nil,
             "serviceUuids": uuidStrings,
-        ])
+            "manufacturerData": manufacturer,
+        ]
+        if manufacturer.isEmpty { payload.removeValue(forKey: "manufacturerData") }
+        emit(payload)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         activePeripheral = peripheral
         targetIdentifier = peripheral.identifier
-        emit(["type": "connected", "id": peripheral.identifier.uuidString, "name": peripheral.name ?? "零跑车辆"])
-        peripheral.discoverServices([serviceUUID])
+        activeProfile = "ffe"
+        controlCharacteristic = nil
+        emit(["type": "connected", "id": peripheral.identifier.uuidString, "name": peripheral.name ?? "未知蓝牙设备"])
+        peripheral.discoverServices([t03ServiceUUID, ffeServiceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -316,6 +362,7 @@ extension LeapBlePlugin: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         controlCharacteristic = nil
         activePeripheral = nil
+        activeProfile = "ffe"
         resetWriteState()
         emit(["type": "disconnected", "id": peripheral.identifier.uuidString, "message": error?.localizedDescription ?? ""])
         scheduleReconnect(peripheral.identifier)
@@ -328,11 +375,21 @@ extension LeapBlePlugin: CBPeripheralDelegate {
             emitError("发现服务失败：\(error.localizedDescription)", stage: "services")
             return
         }
-        guard let service = peripheral.services?.first(where: { $0.uuid == serviceUUID }) else {
-            emitError("未发现车辆蓝牙服务 FFFE", stage: "services")
+        let services = peripheral.services ?? []
+        guard !services.isEmpty else {
+            emitError("未发现车辆蓝牙服务（FFF0/FFFE）", stage: "services")
             return
         }
-        peripheral.discoverCharacteristics(nil, for: service)
+        if let fff0 = services.first(where: { $0.uuid == t03ServiceUUID }) {
+            activeProfile = "t03"
+            peripheral.discoverCharacteristics(nil, for: fff0)
+        } else if let fffe = services.first(where: { $0.uuid == ffeServiceUUID }) {
+            activeProfile = "ffe"
+            peripheral.discoverCharacteristics(nil, for: fffe)
+        } else {
+            let list = services.map { $0.uuid.uuidString }.joined(separator: ",")
+            emitError("未发现车辆蓝牙服务 FFF0/FFFE（实际：\(list)）", stage: "services")
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -340,34 +397,50 @@ extension LeapBlePlugin: CBPeripheralDelegate {
             emitError("发现特征失败：\(error.localizedDescription)", stage: "characteristics")
             return
         }
-        guard let characteristic = service.characteristics?.first(where: { $0.uuid == characteristicUUID }) else {
-            emitError("未发现蓝牙钥匙读写特征 FFF2", stage: "characteristics")
+        if service.uuid == t03ServiceUUID {
+            if let characteristic = service.characteristics?.first(where: { $0.uuid == t03CharacteristicUUID }) {
+                beginNotify(peripheral, characteristic, profile: "t03")
+                return
+            }
+            // T03 服务存在但缺 FFF1 时回退到 FFFE（如果设备同时暴露）。
+            if let fffe = peripheral.services?.first(where: { $0.uuid == ffeServiceUUID }) {
+                activeProfile = "ffe"
+                peripheral.discoverCharacteristics(nil, for: fffe)
+                return
+            }
+            emitError("未发现 T03 蓝牙特征 FFF1", stage: "characteristics")
             return
         }
-        controlCharacteristic = characteristic
-        peripheral.setNotifyValue(true, for: characteristic)
+        if service.uuid == ffeServiceUUID {
+            guard let characteristic = service.characteristics?.first(where: { $0.uuid == ffeCharacteristicUUID }) else {
+                emitError("未发现蓝牙钥匙读写特征 FFF2", stage: "characteristics")
+                return
+            }
+            beginNotify(peripheral, characteristic, profile: "ffe")
+            return
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard let control = controlCharacteristic, characteristic == control else { return }
         if let error {
+            // T03 车辆 FFF1 部分固件没有 CCCD 描述符，允许直接写入（可能收不到通知回执）。
+            if activeProfile == "t03" {
+                emitReady(peripheral, characteristic, profile: "t03")
+                return
+            }
             emitError("开启通知失败：\(error.localizedDescription)", stage: "notify")
             return
         }
-        guard characteristic.isNotifying else {
+        if !characteristic.isNotifying {
+            if activeProfile == "t03" {
+                emitReady(peripheral, characteristic, profile: "t03")
+                return
+            }
             emitError("蓝牙通知未开启", stage: "notify")
             return
         }
-        var properties: [String] = []
-        if characteristic.properties.contains(.write) { properties.append("write") }
-        if characteristic.properties.contains(.writeWithoutResponse) { properties.append("writeWithoutResponse") }
-        if characteristic.properties.contains(.notify) { properties.append("notify") }
-        emit([
-            "type": "ready",
-            "id": peripheral.identifier.uuidString,
-            "characteristic": characteristic.uuid.uuidString,
-            "properties": properties,
-            "mtu": peripheral.maximumWriteValueLength(for: .withResponse),
-        ])
+        emitReady(peripheral, characteristic, profile: activeProfile)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {

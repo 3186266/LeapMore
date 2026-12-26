@@ -10,6 +10,11 @@ import {
   passiveConfigPayload,
   type BlePassiveConfiguration, type RawBleFrame,
 } from './protocol';
+import {
+  T03FrameBuffer, T03_ACTIONS, buildT03RequestJson, decodeT03Response, encodeT03RequestFrame,
+  t03MatchesManufacturerData,
+  type T03ActionName, type T03Response,
+} from './t03';
 
 interface NativeBleEvent {
   type: 'state' | 'discovered' | 'connected' | 'connectFailed' | 'ready' | 'data' | 'rssi' | 'disconnected' | 'restored' | 'error' | 'txDone' | 'txError' | 'reconnecting';
@@ -22,6 +27,12 @@ interface NativeBleEvent {
   data?: string;
   message?: string;
   stage?: string;
+  profile?: string;
+  characteristic?: string;
+  properties?: string[];
+  mtu?: number;
+  serviceUuids?: string[];
+  manufacturerData?: string;
 }
 
 interface LeapBleBridge {
@@ -45,6 +56,16 @@ export interface DigitalKeyDevice {
   minor: number;
   hasMinor: boolean;
   lastSeen: number;
+  t03Matched: boolean;
+  services: string[];
+}
+
+export type DigitalKeyProfile = 'unknown' | 'ffe' | 't03';
+
+interface T03Pending {
+  session: DigitalKeySession;
+  action: T03ActionName;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 export type DigitalKeyStage = 'idle' | 'scanning' | 'connecting' | 'authenticating' | 'ready' | 'disconnected' | 'error';
@@ -59,7 +80,9 @@ export interface DigitalKeyState {
   connectedName: string;
   rssi: number | null;
   protocolMinor: number;
+  profile: DigitalKeyProfile;
   hasCredential: boolean;
+  hasPin: boolean;
   certificate: DigitalKeyCertificate | null;
   passive: BlePassiveConfiguration;
   doorState: 'unknown' | 'locked' | 'unlocked';
@@ -112,6 +135,10 @@ class DigitalKeyEngine {
   private listenerAttached = false;
   private session: DigitalKeySession | null = null;
   private frameBuffer = new BleFrameBuffer();
+  private t03Buffer = new T03FrameBuffer();
+  private t03Pending: T03Pending | null = null;
+  private operationPin = '';
+  private t03AutoTried = new Set<string>();
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
   private rssiTimer: ReturnType<typeof setInterval> | null = null;
@@ -126,7 +153,9 @@ class DigitalKeyEngine {
     connectedName: '',
     rssi: null,
     protocolMinor: 8,
+    profile: 'unknown',
     hasCredential: false,
+    hasPin: false,
     certificate: null,
     passive: DEFAULT_PASSIVE_CONFIG,
     doorState: 'unknown',
@@ -165,6 +194,12 @@ class DigitalKeyEngine {
     if (vinChanged) {
       this.session = null;
       this.frameBuffer.reset();
+      this.clearT03Pending();
+      this.t03Buffer.reset();
+      this.t03AutoTried.clear();
+      this.operationPin = '';
+      patch.profile = 'unknown';
+      patch.hasPin = false;
       patch.certificate = entry.cert ?? null;
       patch.hasCredential = !!entry.credential;
       patch.passive = sanitizePassive(entry.passive);
@@ -221,8 +256,12 @@ class DigitalKeyEngine {
     writeEntry(vin, {});
     this.session = null;
     this.frameBuffer.reset();
+    this.clearT03Pending();
+    this.t03Buffer.reset();
+    this.t03AutoTried.clear();
+    this.operationPin = '';
     this.set({
-      certificate: null, hasCredential: false, connectedId: '', connectedName: '', rssi: null,
+      certificate: null, hasCredential: false, hasPin: false, profile: 'unknown', connectedId: '', connectedName: '', rssi: null,
       doorState: 'unknown', stage: 'idle', message: '已清除本机证书与快速重连凭证',
     });
     void this.disconnect();
@@ -245,36 +284,62 @@ class DigitalKeyEngine {
         break;
       case 'discovered': {
         if (!event.id) break;
+        const t03Matched = t03MatchesManufacturerData(this.state.vin, event.manufacturerData);
+        const rawName = (event.name || '').trim();
+        const generic = !rawName || rawName === '未知蓝牙设备' || rawName === '零跑车辆';
         const device: DigitalKeyDevice = {
           id: event.id,
-          name: event.name || '零跑车辆',
+          name: t03Matched && generic ? '零跑 T03' : (rawName || '未知蓝牙设备'),
           rssi: event.rssi ?? -100,
           minor: event.minor ?? 8,
-          hasMinor: event.hasMinor !== false,
+          hasMinor: event.hasMinor === true,
+          t03Matched,
+          services: event.serviceUuids ?? [],
           lastSeen: Date.now(),
         };
         const devices = this.state.devices.filter(item => item.id !== device.id);
         devices.push(device);
-        devices.sort((a, b) => b.rssi - a.rssi);
+        devices.sort((a, b) => Number(b.t03Matched) - Number(a.t03Matched) || b.rssi - a.rssi);
         this.set({ devices });
+        // T03 广播匹配本车 VIN 时按官方 App 行为自动连接（同一设备每次扫描只尝试一次）。
+        if (t03Matched && this.state.stage === 'scanning' && this.state.certificate && !this.t03AutoTried.has(device.id)) {
+          this.t03AutoTried.add(device.id);
+          setTimeout(() => {
+            if (this.state.stage === 'scanning') void this.connect(device.id);
+          }, 60);
+        }
         break;
       }
       case 'connected':
         this.set({
           stage: 'connecting',
+          profile: 'unknown',
           connectedId: event.id ?? this.state.connectedId,
           connectedName: event.name || this.state.connectedName || '零跑车辆',
-          message: '已连接车辆蓝牙，正在发现服务 FFFE / FFF2…',
+          message: '已连接车辆蓝牙，正在发现服务（FFF0/FFF1 或 FFFE/FFF2）…',
           doorState: 'unknown',
         });
         break;
-      case 'ready':
-        this.set({ message: '已开启通知，正在握手认证…' });
+      case 'ready': {
+        const profile = event.profile === 't03' ? 't03' : 'ffe';
         this.patchEntry({ peripheralId: event.id ?? this.state.connectedId, peripheralName: this.state.connectedName, protocolMinor: this.state.protocolMinor });
-        void this.startHandshake(true);
+        if (profile === 't03') {
+          this.session = null;
+          this.frameBuffer.reset();
+          this.t03Buffer.reset();
+          this.set({ profile: 't03', stage: 'ready', message: '已连接 T03 蓝牙（FFF0/FFF1），可以发送解锁/上锁指令' });
+          try { await LeapBle.setAutoReconnect({ enabled: true }); } catch { /* ignore */ }
+          this.startRssiTimer();
+        } else {
+          this.set({ profile: 'ffe', message: '已开启通知，正在握手认证…' });
+          void this.startHandshake(true);
+        }
         break;
+      }
       case 'data':
-        if (event.data) void this.handleNotification(event.data);
+        if (!event.data) break;
+        if (this.state.profile === 't03') void this.handleT03Notification(event.data);
+        else void this.handleNotification(event.data);
         break;
       case 'rssi':
         if (typeof event.rssi === 'number') this.set({ rssi: event.rssi });
@@ -283,14 +348,17 @@ class DigitalKeyEngine {
         this.stopRssiTimer();
         this.session = null;
         this.frameBuffer.reset();
+        this.clearT03Pending();
+        this.t03Buffer.reset();
         this.set({
-          stage: 'disconnected', rssi: null,
+          stage: 'disconnected', profile: 'unknown', rssi: null,
           message: event.message ? '蓝牙连接断开：' + event.message : '蓝牙连接已断开',
         });
         break;
       case 'connectFailed':
         this.stopRssiTimer();
         this.session = null;
+        this.clearT03Pending();
         this.set({ stage: 'error', message: '连接车辆蓝牙失败：' + (event.message || '请靠近车辆重试') });
         break;
       case 'reconnecting':
@@ -312,7 +380,8 @@ class DigitalKeyEngine {
     await this.ensureListeners();
     try {
       await LeapBle.stopScan();
-      this.set({ devices: [], stage: 'scanning', message: '正在搜索附近车辆的零跑蓝牙钥匙广播（FFFE）…' });
+      this.t03AutoTried.clear();
+      this.set({ devices: [], stage: 'scanning', message: '正在搜索附近车辆的零跑蓝牙钥匙广播（FFF0 T03 / FFFE）…' });
       await LeapBle.startScan();
       this.clearScanTimers();
       this.pruneTimer = setInterval(() => {
@@ -369,10 +438,13 @@ class DigitalKeyEngine {
     try { await LeapBle.disconnect(); } catch { /* ignore */ }
     this.session = null;
     this.frameBuffer.reset();
-    this.set({ stage: 'disconnected', rssi: null, message: '蓝牙连接已断开' });
+    this.clearT03Pending();
+    this.t03Buffer.reset();
+    this.set({ stage: 'disconnected', profile: 'unknown', rssi: null, message: '蓝牙连接已断开' });
   }
 
   private async startHandshake(useReconnect: boolean) {
+    if (this.state.profile === 't03') return;
     const cert = this.state.certificate;
     if (!cert) {
       this.set({ stage: 'error', message: '缺少蓝牙钥匙证书，请先同步云端证书' });
@@ -499,20 +571,127 @@ class DigitalKeyEngine {
     }
   }
 
-  async unlock() { await this.sendDoorCommand(false); }
-  async lock() { await this.sendDoorCommand(true); }
+  async unlock(): Promise<boolean> { return this.sendDoorCommand(false); }
+  async lock(): Promise<boolean> { return this.sendDoorCommand(true); }
+  async findCar(): Promise<boolean> { return this.sendT03Action('find'); }
+  async openTrunk(): Promise<boolean> { return this.sendT03Action('trunk'); }
 
-  private async sendDoorCommand(lock: boolean) {
-    if (this.state.stage !== 'ready' || !this.session) {
+  /** 设置本次会话使用的车辆操作密码（PIN），仅保存在内存中，不落盘。 */
+  setOperationPin(pin: string | null | undefined) {
+    this.operationPin = (pin ?? '').trim();
+    this.set({ hasPin: !!this.operationPin });
+  }
+
+  private clearT03Pending() {
+    if (this.t03Pending) clearTimeout(this.t03Pending.timer);
+    this.t03Pending = null;
+  }
+
+  private async sendDoorCommand(lock: boolean): Promise<boolean> {
+    if (this.state.stage !== 'ready') {
+      this.set({ message: '蓝牙连接尚未就绪，无法发送指令' });
+      return false;
+    }
+    if (this.state.profile === 't03') return this.sendT03Action(lock ? 'lock' : 'unlock');
+    if (!this.session) {
       this.set({ message: '蓝牙会话尚未认证完成，无法发送指令' });
-      return;
+      return false;
     }
     try {
       const frame = await encodeCommandFrame(this.session, lock ? BLE_COMMAND.lock : BLE_COMMAND.unlock);
       await this.writeFrame(frame);
       this.set({ message: lock ? '已通过蓝牙发送上锁指令，等待车辆确认…' : '已通过蓝牙发送解锁指令，等待车辆确认…' });
+      return true;
     } catch (error) {
       this.set({ message: '蓝牙指令发送失败：' + errorText(error) });
+      return false;
+    }
+  }
+
+  /** 发送一条 T03 指令：每次新建临时会话，帧为握手+指令合并（AA AE）。 */
+  private async sendT03Action(action: T03ActionName): Promise<boolean> {
+    const cert = this.state.certificate;
+    if (!cert) {
+      this.set({ message: '缺少蓝牙钥匙证书，请先同步云端证书' });
+      return false;
+    }
+    if (!this.operationPin) {
+      this.set({ message: '请先输入车辆操作密码（PIN）后再发送蓝牙控车指令' });
+      return false;
+    }
+    if (this.t03Pending) {
+      this.set({ message: '上一条蓝牙指令仍在等待车辆回执，请稍候' });
+      return false;
+    }
+    const label = T03_ACTIONS[action].label;
+    try {
+      const session = await establishSession(cert);
+      const json = buildT03RequestJson({
+        action, cert, accountId: this.state.accountId, deviceId: this.state.deviceId, pin: this.operationPin,
+      });
+      const frame = await encodeT03RequestFrame(session, json);
+      if (this.state.stage !== 'ready' || this.state.profile !== 't03') {
+        this.set({ message: '蓝牙连接已变化，请重新连接车辆后再试' });
+        return false;
+      }
+      this.t03Buffer.reset();
+      const timer = setTimeout(() => {
+        if (this.t03Pending?.session !== session) return;
+        this.clearT03Pending();
+        this.set({ message: `T03 蓝牙${label}指令超时，车辆未回执，请靠近车辆后重试` });
+      }, 12_000);
+      this.t03Pending = { session, action, timer };
+      this.set({ message: `已发送${label}指令，等待车辆回执…` });
+      try {
+        await this.writeFrame(frame);
+      } catch (error) {
+        if (this.t03Pending?.session === session) this.clearT03Pending();
+        throw error;
+      }
+      return true;
+    } catch (error) {
+      this.set({ message: `T03 蓝牙${label}指令发送失败：` + errorText(error) });
+      return false;
+    }
+  }
+
+  /** 解析 T03 车辆通知（AA AF 帧），解密 JSON 回执并更新门锁状态。 */
+  private async handleT03Notification(base64: string) {
+    if (!this.t03Pending) return;
+    let frames: Uint8Array[];
+    try {
+      frames = this.t03Buffer.appendAndExtract(bytesOfBase64(base64));
+    } catch (error) {
+      this.set({ message: 'T03 通知解析失败：' + errorText(error) });
+      return;
+    }
+    for (const frame of frames) {
+      const pending: T03Pending | null = this.t03Pending;
+      if (!pending) break;
+      let result: T03Response;
+      try {
+        result = await decodeT03Response(frame, pending.session);
+      } catch (error) {
+        this.set({ message: 'T03 回执解密失败：' + errorText(error) });
+        continue;
+      }
+      if (this.t03Pending !== pending) continue;
+      this.clearT03Pending();
+      const label = T03_ACTIONS[pending.action].label;
+      if (result.ok) {
+        const isLock = pending.action === 'lock';
+        const isUnlock = pending.action === 'unlock';
+        this.set({
+          ...(isLock ? { doorState: 'locked' as const } : isUnlock ? { doorState: 'unlocked' as const } : {}),
+          lastReceipt: `车辆已确认${label}（response=${result.response}）`,
+          message: isUnlock ? '车辆已确认解锁' : isLock ? '车辆已确认上锁' : `车辆已确认${label}`,
+        });
+      } else {
+        this.set({
+          lastReceipt: `车辆回执：${JSON.stringify(result.raw)}`,
+          message: `车辆未确认${label}（response=${result.response || '空'}），请检查车辆操作密码或车辆状态`,
+        });
+      }
     }
   }
 

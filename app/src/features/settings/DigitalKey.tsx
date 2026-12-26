@@ -6,10 +6,11 @@ import { digitalKeyEngine } from '../../data/digitalKey/engine';
 import { calibrationText, keyTypeLabel } from '../../data/digitalKey/protocol';
 import type { BleCalibration, BlePassiveConfiguration } from '../../data/digitalKey/protocol';
 import type { DigitalKeyStage } from '../../data/digitalKey/engine';
+import { operationAuth, readOperationPin, validOperationPin } from '../../platform/operationAuth';
 
 const stageLabels: Record<DigitalKeyStage, string> = {
   idle: '未连接', scanning: '正在搜索', connecting: '正在连接', authenticating: '正在认证',
-  ready: '已认证 · 可控制', disconnected: '已断开', error: '异常',
+  ready: '已就绪 · 可控制', disconnected: '已断开', error: '异常',
 };
 const bluetoothLabels: Record<string, string> = {
   poweredOn: '已开启', poweredOff: '已关闭', unauthorized: '未授权', unsupported: '不支持',
@@ -34,6 +35,8 @@ export function DigitalKeyPage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [draft, setDraft] = useState<BlePassiveConfiguration>(state.passive);
   const [coefficient, setCoefficient] = useState('2.00');
+  const [pinInput, setPinInput] = useState('');
+  const [pinNote, setPinNote] = useState('');
 
   useEffect(() => {
     digitalKeyEngine.configure({ vin, accountId, deviceId, active: usable });
@@ -44,6 +47,34 @@ export function DigitalKeyPage() {
     setDraft(state.passive);
     setCoefficient((state.passive.calibration.coefficientHundredths / 100).toFixed(2));
   }, [state.passive]);
+
+  // 复用远程控车已加密保存的操作密码（仅非“每次验证”模式），避免重复输入。
+  useEffect(() => {
+    let live = true;
+    const scope = m.operationScope;
+    if (!scope) return;
+    void (async () => {
+      try {
+        const auth = await operationAuth(scope);
+        if (!live || auth.mode === 'verify' || !auth.saved) return;
+        const saved = await readOperationPin(scope, 'saved');
+        if (live && saved && validOperationPin(saved) && !digitalKeyEngine.getState().hasPin) {
+          digitalKeyEngine.setOperationPin(saved);
+          setPinNote('已读取本机保存的车辆操作密码');
+        }
+      } catch { /* 读取失败时由用户手动输入 */ }
+    })();
+    return () => { live = false; };
+  }, [m.operationScope]);
+
+  function applyPin() {
+    const clean = pinInput.trim();
+    if (!validOperationPin(clean)) { setPinNote('请输入 4-6 位数字车辆操作密码'); return; }
+    digitalKeyEngine.setOperationPin(clean);
+    setPinNote('车辆操作密码已用于本次蓝牙控车');
+    setPinInput('');
+    m.setToast('车辆操作密码已应用');
+  }
 
   async function syncCertificate() {
     if (!m.client || !m.vehicleId) return;
@@ -61,9 +92,21 @@ export function DigitalKeyPage() {
   }
 
   async function door(lock: boolean) {
-    if (lock) await digitalKeyEngine.lock();
-    else await digitalKeyEngine.unlock();
-    if (m.client && m.vehicleId) void m.client.uploadDigitalKeyRecord(m.vehicleId, lock).catch(() => {});
+    if (state.profile === 't03' && !state.hasPin) {
+      setNote('请先在「车辆操作密码」输入车辆操作密码（PIN）后再控车');
+      return;
+    }
+    const ok = lock ? await digitalKeyEngine.lock() : await digitalKeyEngine.unlock();
+    if (ok && m.client && m.vehicleId) void m.client.uploadDigitalKeyRecord(m.vehicleId, lock).catch(() => {});
+  }
+
+  async function extra(action: 'find' | 'trunk') {
+    if (!state.hasPin) {
+      setNote('请先在「车辆操作密码」输入车辆操作密码（PIN）后再控车');
+      return;
+    }
+    if (action === 'find') await digitalKeyEngine.findCar();
+    else await digitalKeyEngine.openTrunk();
   }
 
   function updateDraft(patch: Partial<BlePassiveConfiguration>) {
@@ -98,7 +141,9 @@ export function DigitalKeyPage() {
       {state.connectedId && <Row icon="car" title={state.connectedName || '车辆蓝牙'} sub={state.connectedId}
         right={state.rssi !== null ? state.rssi + ' dBm' : '—'} />}
       <Row icon="info" title="协议与凭证"
-        sub={(state.hasCredential ? '已缓存快速重连凭证' : '尚无快速重连凭证，首次将走完整认证') + ' · 协议次版本 ' + state.protocolMinor}
+        sub={state.profile === 't03'
+          ? 'T03 协议（FFF0/FFF1）· 每次指令独立协商临时密钥'
+          : (state.hasCredential ? '已缓存快速重连凭证' : '尚无快速重连凭证，首次将走完整认证') + ' · 协议次版本 ' + state.protocolMinor}
         right={state.rssi !== null ? state.rssi + ' dBm' : undefined} />
       {state.lastReceipt && <p className="tiny muted" role="status">{state.lastReceipt}</p>}
     </Section>
@@ -116,7 +161,7 @@ export function DigitalKeyPage() {
     </Section>
 
     <Section title="连接车辆">
-      <p className="tiny muted">靠近车辆后扫描附近的零跑蓝牙钥匙广播（服务 FFFE），选择信号最强的车辆连接。</p>
+      <p className="tiny muted">靠近车辆后扫描附近车辆蓝牙广播（T03 为 FFF0，新协议为 FFFE）。扫描到本车 VIN 匹配的 T03 广播会自动连接，也可手动选择设备。</p>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <button type="button" className={'btn ' + (scanning ? 'secondary' : 'accent')} disabled={!usable || !state.certificate}
           onClick={() => { if (scanning) void digitalKeyEngine.stopScan(); else void digitalKeyEngine.startScan(); }}>
@@ -130,23 +175,44 @@ export function DigitalKeyPage() {
         {state.devices.map(device => <button type="button" key={device.id}
           className={'btn ' + (state.connectedId === device.id ? 'secondary' : 'ghost')} disabled={!state.certificate}
           onClick={() => void digitalKeyEngine.connect(device.id)}>
-          {device.name} · {device.rssi} dBm · 次版本 {device.hasMinor ? device.minor : '—'}
+          {device.name} · {device.rssi} dBm · {device.t03Matched ? 'T03 · VIN 匹配' : device.hasMinor ? '次版本 ' + device.minor : '未知协议'}
         </button>)}
       </div>}
       {scanning && state.devices.length === 0 && <p className="tiny muted" role="status">正在搜索，请确保车辆蓝牙已开启且手机靠近车辆…</p>}
     </Section>
 
-    <Section title="蓝牙控车">
-      <p className="tiny muted">通过已认证的蓝牙会话直接向车辆发送解锁/上锁指令，不经过云端，适合地库等无网络环境。</p>
+    <Section title="车辆操作密码">
+      <p className="tiny muted">T03 等使用 FFF0/FFF1 协议的车型，发送蓝牙控车前需要用车辆操作密码（PIN）生成校验码（与远程控车操作密码相同）。密码只保留在本次运行内存中，不写入本模块存储。</p>
+      <div className="field"><input type="password" inputMode="numeric" maxLength={6} value={pinInput}
+        onChange={event => setPinInput(event.target.value.replace(/\D/g, ''))} placeholder="输入 4-6 位车辆操作密码" aria-label="车辆操作密码" /></div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        <button type="button" className="btn accent" disabled={!ready} onClick={() => void door(false)}>解锁</button>
-        <button type="button" className="btn secondary" disabled={!ready} onClick={() => void door(true)}>上锁</button>
+        <button type="button" className="btn accent" disabled={!usable} onClick={applyPin}>应用密码</button>
+        <button type="button" className="btn ghost" disabled={!state.hasPin}
+          onClick={() => { digitalKeyEngine.setOperationPin(''); setPinNote('已清除本次运行使用的车辆操作密码'); }}>清除密码</button>
       </div>
-      <Row icon="lock" title="最近门锁状态" right={state.doorState === 'locked' ? '已上锁' : state.doorState === 'unlocked' ? '已解锁' : '未知'} />
-      {!ready && <p className="tiny muted">连接并完成认证后才能发送蓝牙控车指令。</p>}
+      <Row icon="lock" title="操作密码状态" right={state.hasPin ? '已就绪' : '未设置'} />
+      {pinNote && <p className="tiny muted" role="status">{pinNote}</p>}
     </Section>
 
-    <Section title="无感与标定">
+    <Section title="蓝牙控车">
+      <p className="tiny muted">{state.profile === 't03'
+        ? 'T03 协议通过 FFF0/FFF1 直接发送解锁/上锁指令，每次指令独立协商临时密钥，不经过云端。'
+        : '通过已认证的蓝牙会话直接向车辆发送解锁/上锁指令，不经过云端，适合地库等无网络环境。'}</p>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <button type="button" className="btn accent" disabled={!ready || (state.profile === 't03' && !state.hasPin)} onClick={() => void door(false)}>解锁</button>
+        <button type="button" className="btn secondary" disabled={!ready || (state.profile === 't03' && !state.hasPin)} onClick={() => void door(true)}>上锁</button>
+        {state.profile === 't03' && <>
+          <button type="button" className="btn ghost" disabled={!ready || !state.hasPin} onClick={() => void extra('find')}>寻车</button>
+          <button type="button" className="btn ghost" disabled={!ready || !state.hasPin} onClick={() => void extra('trunk')}>后备箱</button>
+        </>}
+      </div>
+      <Row icon="lock" title="最近门锁状态" right={state.doorState === 'locked' ? '已上锁' : state.doorState === 'unlocked' ? '已解锁' : '未知'} />
+      {!ready && <p className="tiny muted">连接车辆并等待状态变为「已就绪」后才能发送蓝牙控车指令。</p>}
+      {ready && state.profile === 't03' && !state.hasPin && <p className="tiny muted">请先在上方输入车辆操作密码（PIN）。</p>}
+    </Section>
+
+    {state.profile === 't03' && <Hint>当前车辆使用 T03 蓝牙协议（FFF0/FFF1），无感与标定配置仅适用于 FFFE 协议车型。</Hint>}
+    {state.profile !== 't03' && <Section title="无感与标定">
       <div className="row"><span className="t">启用蓝牙数字钥匙<small>关闭后不会向车辆下发无感配置</small></span>
         <span className="v"><Switch label="启用蓝牙数字钥匙" checked={draft.enabled} action={() => updateDraft({ enabled: !draft.enabled })} /></span></div>
       <div className="row"><span className="t">靠近自动解锁<small>需要先启用数字钥匙</small></span>
@@ -166,7 +232,7 @@ export function DigitalKeyPage() {
         onChange={event => updateCalibration({ lockCalibration: Number(event.target.value.replace(/\D/g, '')) || 0 })} placeholder="上锁标定（默认 16）" /></div>
       <p className="tiny muted">当前标定串：{calibrationText(calibration)}（默认 56;2.00;08;16）。标定参数影响无感解锁距离与灵敏度，通常无需修改。</p>
       <button type="button" className="btn accent" disabled={!usable} onClick={savePassive}>{ready ? '保存并同步到车辆' : '保存无感配置'}</button>
-    </Section>
+    </Section>}
 
     {note && <p className="tiny muted" role="status">{note}</p>}
     <p className="tiny muted">蓝牙数字钥匙协议参考零跑官方 App 实现，仅用于本账号已授权车辆。请勿在非本人车辆上尝试连接。</p>
