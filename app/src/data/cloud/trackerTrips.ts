@@ -141,7 +141,7 @@ export function parseTrackerTrip(value: unknown): TrackerTrip | null {
     pointCount: pointCount !== null && pointCount > 0 ? pointCount : null,
     startOdometerKm: num(raw.start_mileage),
     endOdometerKm: num(raw.end_mileage),
-    energyKwh: partEcs.length ? partEcs.reduce((sum, n) => sum + n, 0) : null,
+    energyKwh: partEcs.length && partEcs.some(part => part > 0) ? partEcs.reduce((sum, n) => sum + n, 0) : null,
     raw,
   };
 }
@@ -316,6 +316,84 @@ export function trackerSummaryOf(trip: TrackerTrip, points: TrackerPoint[] = [])
 }
 
 /** 完整行程（详情页用，含轨迹与采样）。 */
+/** 行程详情/卡片可用的补充数据（轨迹点、实时车况与电池设置）。 */
+export interface TrackerEnrichOptions {
+  points?: TrackerPoint[];
+  live?: TrackerLive | null;
+  capacityKwh?: number | null;
+  rangePerSoc?: number | null;
+}
+
+/** 实时车况中「表显续航 / 电量」的换算比例（km 每 1% SOC），用于补算历史行程的表显续航。 */
+export function rangePerSocOf(live: TrackerLive | null | undefined): number | null {
+  if (!live) return null;
+  const soc = live.soc;
+  const range = live.rangeKm;
+  if (soc === null || range === null || soc < 5 || range <= 0) return null;
+  const ratio = range / soc;
+  return ratio >= 0.3 && ratio <= 15 ? ratio : null;
+}
+
+/**
+ * 轨迹点自带电池电压与电流，按 P = U × I 对相邻采样做梯形积分得到行程净耗电（kWh）。
+ * 跳过超过 3 分钟的停车间隔（服务端驻车降频，避免把长时间待机电流算进行程）。
+ */
+export function trackerEnergyFromPoints(points: TrackerPoint[]): number | null {
+  const valid = points
+    .filter(point => point.at > 0 && point.voltageV !== null && point.currentA !== null
+      && point.voltageV > 50 && point.voltageV < 1000)
+    .slice()
+    .sort((a, b) => a.at - b.at);
+  if (valid.length < 2) return null;
+  let wh = 0;
+  let covered = 0;
+  for (let i = 1; i < valid.length; i += 1) {
+    const previous = valid[i - 1]!;
+    const current = valid[i]!;
+    const seconds = (current.at - previous.at) / 1000;
+    if (seconds <= 0 || seconds > 180) continue;
+    const p0 = (previous.voltageV as number) * (previous.currentA as number);
+    const p1 = (current.voltageV as number) * (current.currentA as number);
+    wh += (p0 + p1) / 2 * seconds / 3600;
+    covered += seconds;
+  }
+  if (covered < 10) return null;
+  const kwh = wh / 1000;
+  return Number.isFinite(kwh) && kwh > 0 && kwh < 300 ? kwh : null;
+}
+
+/**
+ * 为轨迹服务行程补全能耗与续航指标：
+ * - 耗电优先取服务端分路能耗，其次轨迹点电压/电流积分，最后用起止 SOC 差 × 电池可用容量兜底；
+ * - 起始/结束表显续航按实时车况标定的 km/% 比例由起止 SOC 推算。
+ */
+export function enrichTrackerTrip(trip: Trip, options: TrackerEnrichOptions = {}): Trip {
+  if (trip.source !== 'live') return trip;
+  const official = trip.energyKwh !== null && trip.energyKwh !== undefined && trip.energyKwh > 0 ? trip.energyKwh : null;
+  let energy = official ?? trackerEnergyFromPoints(options.points ?? []);
+  if (energy === null) {
+    const drop = trip.socStart !== null && trip.socStart !== undefined && trip.socEnd !== null && trip.socEnd !== undefined
+      ? trip.socStart - trip.socEnd : null;
+    const capacity = options.capacityKwh;
+    if (drop !== null && drop > 0 && capacity !== null && capacity !== undefined && capacity > 0) {
+      energy = drop / 100 * capacity;
+    }
+  }
+  const ratio = options.rangePerSoc ?? rangePerSocOf(options.live);
+  let rangeStart = trip.rangeStartKm ?? null;
+  let rangeEnd = trip.rangeEndKm ?? null;
+  let rangeComparable = trip.rangeComparable;
+  if ((rangeStart === null || rangeEnd === null) && ratio !== null) {
+    if (rangeStart === null && trip.socStart !== null && trip.socStart !== undefined) rangeStart = trip.socStart * ratio;
+    if (rangeEnd === null && trip.socEnd !== null && trip.socEnd !== undefined) rangeEnd = trip.socEnd * ratio;
+    if (rangeStart !== null && rangeEnd !== null) rangeComparable = true;
+  }
+  const distance = trip.distanceKm;
+  const efficiency = energy !== null && distance !== null && distance > 0.1 ? energy / distance * 100 : trip.efficiency;
+  if (energy === trip.energyKwh && rangeStart === trip.rangeStartKm && rangeEnd === trip.rangeEndKm && efficiency === trip.efficiency) return trip;
+  return { ...trip, energyKwh: energy, efficiency, rangeStartKm: rangeStart, rangeEndKm: rangeEnd, rangeComparable };
+}
+
 export function trackerTripOf(trip: TrackerTrip, points: TrackerPoint[] = []): Trip {
   const route = routeOf(points);
   const summary = trackerSummaryOf(trip, points);
@@ -339,7 +417,7 @@ export function trackerTripOf(trip: TrackerTrip, points: TrackerPoint[] = []): T
     rangeComparable: false,
     startOdometerKm: trip.startOdometerKm,
     endOdometerKm: trip.endOdometerKm,
-    lastSampleAt: route.length ? route[route.length - 1]!.at : trip.startedAt,
+    lastSampleAt: route.length ? route[route.length - 1]!.at : (trip.endTimeMs > trip.startedAt ? trip.endTimeMs : trip.startedAt),
     ...(trip.startLocation ? { startAddress: trip.startLocation } : {}),
     ...(trip.endLocation ? { endAddress: trip.endLocation } : {}),
     ...(maxSpeed !== null ? { maxSpeedKmh: maxSpeed } : {}),

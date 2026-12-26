@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useModelContext } from '../context';
@@ -8,7 +8,7 @@ import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress } from '../vehicle/amapServices';
 import { tripSampleMetrics } from '../../data/tripSampleMetrics';
 import type { Charge, Point, Trip } from '../../data/ha/measurements';
-import { routeOf } from '../../data/cloud/trackerTrips';
+import { enrichTrackerTrip, routeOf } from '../../data/cloud/trackerTrips';
 
 /** 最近一次充电结束后累计行驶的里程；没有充电记录时返回 null。 */
 export function tripDistanceSinceCharge(trips: Trip[], charges: Charge[]): number | null {
@@ -78,15 +78,18 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete,
   const storedRoute = trip.route ?? [];
   const trkTripId = trip.id.startsWith('trk-') ? trip.id.slice(4) : '';
   const showAddress = m.canSee('location') && !hideAddress;
-  // 轨迹服务行程列表接口不返回轨迹点；摘要没带起终点坐标时，按需拉一次轨迹点（与详情页共用同一缓存）。
+  // 轨迹服务列表接口不返回轨迹点；摘要没带起终点坐标时按需拉轨迹点，同时用于电压/电流积分补算耗电。
   const hasEndpoints = storedRoute.length > 0 || (!!trip.startPoint && (!!trip.endPoint || trip.endedAt == null));
   const cloudPoints = useQuery({
     queryKey: ['tracker', 'points', trkTripId],
-    enabled: !!trkTripId && seen && showAddress && !hasEndpoints && m.tracker.status !== 'off',
+    enabled: !!trkTripId && seen && m.tracker.status !== 'off',
     networkMode: 'always', retry: 1, staleTime: 10 * 60_000,
     queryFn: () => m.tracker.tripPoints(trkTripId),
   });
   const cloudRoute = cloudPoints.data?.length ? routeOf(cloudPoints.data) : [];
+  const shownTrip = useMemo(() => enrichTrackerTrip(trip, {
+    points: cloudPoints.data, live: m.tracker.snapshot, capacityKwh: m.energySettings.capacityKwh,
+  }), [trip, cloudPoints.data, m.tracker.snapshot, m.energySettings.capacityKwh]);
   const first = storedRoute[0] ?? (trip.startPoint ?? cloudRoute[0]);
   const last = storedRoute.at(-1) ?? (trip.endPoint ?? cloudRoute.at(-1));
   const firstPoint = first && first.coordinate !== 'unknown' ? mapPoint(first) : null;
@@ -104,12 +107,12 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete,
     if (loading) return resolving;
     return address || '已获取坐标，暂未解析出详细地址';
   }
-  const sampleMetrics = tripSampleMetrics(trip, trip.speeds ?? []);
+  const sampleMetrics = tripSampleMetrics(shownTrip, trip.speeds ?? []);
   const highestSpeed = trip.maxSpeedKmh ?? sampleMetrics.highestSpeed;
   const achievement = sampleMetrics.achievement;
   const socUsed = trip.socStart != null && trip.socEnd != null ? Math.max(0, trip.socStart - trip.socEnd) : null;
-  const rangeUsed = trip.rangeStartKm != null && trip.rangeEndKm != null && trip.rangeComparable !== false
-    ? Math.max(0, trip.rangeStartKm - trip.rangeEndKm) : null;
+  const rangeUsed = shownTrip.rangeStartKm != null && shownTrip.rangeEndKm != null && shownTrip.rangeComparable !== false
+    ? Math.max(0, shownTrip.rangeStartKm - shownTrip.rangeEndKm) : null;
   const start = new Date(trip.startedAt);
   const activeTrip = trip.endedAt == null;
   const originText = legText('出发地', firstPoint, trip.startAddress || origin.data, !trip.startAddress && origin.loading);
@@ -145,7 +148,7 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete,
     <div className="v14-tc-metrics">
       <div className="v14-tc-dist"><b className="num">{value(trip.distanceKm, 1).replace(/\.0$/, '')}</b><small>km</small></div>
       <div className="v14-tc-two">
-        <span><Icon name="bolt" size={14} /><b className="num">{value(trip.efficiency, 1)}</b> kWh/100km</span>
+        <span><Icon name="bolt" size={14} /><b className="num">{value(shownTrip.efficiency, 1)}</b> kWh/100km</span>
         <span><Icon name="clock" size={14} />最高 <b className="num">{value(highestSpeed, 0)}</b> km/h</span>
       </div>
       <AchievementRing percent={achievement} />
@@ -153,7 +156,7 @@ export function TripCard({ trip, hideAddress = false, compact = false, onDelete,
     <div className="v14-tc-small">
       <div><small><Icon name="battery" size={12} />耗SOC</small><b className="num">{socUsed === null ? '—' : value(socUsed, 0) + '%'}</b></div>
       <div><small><Icon name="route" size={12} />耗续航</small><b className="num">{rangeUsed === null ? '—' : value(rangeUsed, 0) + ' km'}</b></div>
-      <div><small><Icon name="bolt" size={12} />耗电</small><b className="num">{trip.energyKwh === null ? '—' : value(trip.energyKwh, 2) + ' 度'}</b></div>
+      <div><small><Icon name="bolt" size={12} />耗电</small><b className="num">{shownTrip.energyKwh === null ? '—' : value(shownTrip.energyKwh, 2) + ' 度'}</b></div>
     </div>
     {unmerge}
   </>;

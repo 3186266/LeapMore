@@ -17,9 +17,14 @@ import {
   trackerErrorMessage, trackerRawAuth, type TrackerConfig, type TrackerServerStatus,
 } from '../../data/cloud/TrackerClient';
 import {
-  mergeTrackerTrips, parseTrackerLive, parseTrackerPoint, parseTrackerTrip, snapshotPoint, trackerTripOf,
-  type TrackerLive, type TrackerPoint, type TrackerTrip,
+  enrichTrackerTrip, mergeTrackerTrips, parseTrackerLive, parseTrackerPoint, parseTrackerTrip, rangePerSocOf,
+  snapshotPoint, trackerTripOf, type TrackerLive, type TrackerPoint, type TrackerTrip,
 } from '../../data/cloud/trackerTrips';
+import { readSetting, saveSetting } from '../../data/localDatabase';
+
+/** 按 VIN 记住最近一次「表显续航 / SOC」标定值（km 每 1%），用于离线/历史行程补算续航。 */
+const RANGE_RATIO_KEY = 'trackerRangeRatio';
+type RangeRatios = Record<string, number>;
 
 export type TrackerStatus = 'off' | 'loading' | 'error' | 'ready';
 
@@ -138,11 +143,29 @@ export function useTracker(cloud: LiveVehicles | null, vehicle: Vehicle | undefi
 
   const server = sessionQuery.data?.status ?? null;
   const syncError = sessionQuery.data?.syncError ?? '';
-  const trips = useMemo(() => bootstrapQuery.data?.trips ?? [], [bootstrapQuery.data]);
   const snapshot = useMemo<TrackerLive | null>(() => {
     if (liveQuery.data !== undefined) return parseTrackerLive(liveQuery.data);
     return bootstrapQuery.data?.live ?? null;
   }, [liveQuery.data, bootstrapQuery.data]);
+  const liveRatio = rangePerSocOf(snapshot);
+  const storedRatio = useMemo<number | null>(() => {
+    if (!vin) return null;
+    const saved = readSetting<RangeRatios>(RANGE_RATIO_KEY, {});
+    const value = saved[vin];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0.3 && value <= 15 ? value : null;
+  }, [vin, liveRatio]);
+  useEffect(() => {
+    if (!vin || liveRatio === null) return;
+    const saved = readSetting<RangeRatios>(RANGE_RATIO_KEY, {});
+    if (Math.abs((saved[vin] ?? 0) - liveRatio) < 0.005) return;
+    try { saveSetting(RANGE_RATIO_KEY, { ...saved, [vin]: liveRatio }); } catch { /* 存储不可用时按本次会话的实时比例计算。 */ }
+  }, [vin, liveRatio]);
+  const rangePerSoc = liveRatio ?? storedRatio;
+  const trips = useMemo(() => {
+    const raw = bootstrapQuery.data?.trips ?? [];
+    if (rangePerSoc === null) return raw;
+    return raw.map(trip => enrichTrackerTrip(trip, { rangePerSoc }));
+  }, [bootstrapQuery.data, rangePerSoc]);
   const point = useMemo(() => snapshotPoint(snapshot), [snapshot]);
 
   const error = !active ? ''

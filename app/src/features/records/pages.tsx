@@ -14,7 +14,7 @@ import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
-import { trackReadingsOf } from '../../data/cloud/trackerTrips';
+import { enrichTrackerTrip, trackReadingsOf } from '../../data/cloud/trackerTrips';
 import { readTrackerConfig, saveTrackerConfig, TrackerClient } from '../../data/cloud/TrackerClient';
 import { defaultRecordSource, useSetting } from '../../data/preferences';
 import { demoActiveCharge, demoActiveTrip } from '../../data/demo';
@@ -619,7 +619,7 @@ export function TripDetail({ restoringSession = false }: { restoringSession?: bo
   const startDay = trip ? localDay(trip.startedAt) : undefined;
   const endDay = trip?.endedAt == null ? startDay : localDay(trip.endedAt);
   const dateRange = endDay && endDay !== startDay ? `${startDay} 至 ${endDay}` : startDay;
-  const title = trip ? `${clock(trip.startedAt)} → ${live ? '现在' : clock(trip.endedAt)}` : '行程详情';
+  const title = trip ? `${clock(trip.startedAt)} → ${live ? '现在' : clock(trip.endedAt ?? trip.lastSampleAt)}` : '行程详情';
   return <><AppBar title={title} back="/records" sub={trip && dateRange
     ? <RecordDate row={trip} date={dateRange} showSoc={m.canSee('mileage')} /> : loading ? '正在读取日期…' : undefined} action={trip && <Badge source={trip.source} />} />
     <div className="page no-nav record-detail">{!restoringSession && !m.canSee('mileage') ? <MileageNotice /> :
@@ -643,11 +643,15 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const trkTripId = trip?.id.startsWith('trk-') ? trip.id.slice(4) : '';
   const trkPoints = useQuery({
     queryKey: ['tracker', 'points', trkTripId],
-    enabled: !!trkTripId && showRoute && m.tracker.status !== 'off',
+    enabled: !!trkTripId && m.tracker.status !== 'off',
     networkMode: 'always', retry: 1, staleTime: 10 * 60_000,
     queryFn: () => m.tracker.tripPoints(trkTripId),
   });
   const cloudTrack = useMemo(() => trkPoints.data ? trackReadingsOf(trkPoints.data) : undefined, [trkPoints.data]);
+  // 轨迹服务行程：用轨迹点电压/电流补算耗电，用起止 SOC 推算表显续航与续航达成率。
+  const detailTrip = useMemo(() => trip ? enrichTrackerTrip(trip, {
+    points: trkPoints.data, live: m.tracker.snapshot, capacityKwh: m.energySettings.capacityKwh,
+  }) : undefined, [trip, trkPoints.data, m.tracker.snapshot, m.energySettings.capacityKwh]);
   const readings = showRoute ? track.data ?? cloudTrack : undefined;
   const samples = useMemo(() => tripTimeline(trip, readings), [trip, readings]);
   const speedSamples = showRoute && readings?.length ? readings : trip?.speeds;
@@ -688,15 +692,15 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       <div className={'card trip-info' + (trip ? ' trip-info-expandable' : '')} aria-busy={loading}><DetailMetrics items={[
         { icon: 'route', label: '里程', reading: value(trip?.distanceKm, 1), unit: 'km' },
         { icon: 'clock', label: '耗时', reading: value(trip?.durationMin), unit: '分钟' },
-        { icon: 'battery', label: liveTrip ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
-        { icon: 'bolt', label: '百公里电耗', reading: value(trip?.efficiency, 1), unit: 'kWh/100km' },
+        { icon: 'battery', label: liveTrip ? '估算耗电' : '耗电', reading: value(detailTrip?.energyKwh, 1), unit: 'kWh' },
+        { icon: 'bolt', label: '百公里电耗', reading: value(detailTrip?.efficiency, 1), unit: 'kWh/100km' },
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
         { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
       ]} />
-      {trip ? <MoreTripMetrics trip={trip} samples={samples}>{routeDetails}</MoreTripMetrics> : routeDetails}
+      {detailTrip ? <MoreTripMetrics trip={detailTrip} samples={samples}>{routeDetails}</MoreTripMetrics> : routeDetails}
       </div>
       {trip && <Timeline title="行程采样" unit="km/h" temperatures={temperatures} samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}
-      {trip?.source === 'live' && trip.energyKwh === null && (m.energySettings.capacityKwh === null ?
+      {trip?.source === 'live' && detailTrip?.energyKwh === null && (m.energySettings.capacityKwh === null ?
         <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <Link className="link" to="/vehicle-manage?setting=energy">设置容量</Link></Hint> :
         <Hint>需要记录到行程起止电量下降才能估算耗电。</Hint>)}
     </div>;
