@@ -209,7 +209,9 @@ interface Segment { frames: Frame[]; start: number; end: number | null; partial:
 
 export const cloudSampleGap = 90_000;
 export const cloudFrozenTime = 30 * 60_000;
-export const parkingConfirmation = (frame: Frame) => Math.max(60_000, 3 * (frame.pollIntervalMs ?? 6000));
+/** 停稳判定：车辆停在一个地方静止满 5 分钟即确认驻车、结束当前行程（与轮询间隔无关）。 */
+export const PARKING_CONFIRMATION_MS = 5 * 60_000;
+export const parkingConfirmation = (_frame?: Frame) => PARKING_CONFIRMATION_MS;
 const maxOdometerJump = 1500;
 const pluggedIn = (frame: Frame) => ['charging', 'plugged', 'done'].includes(String(frame.data.charge));
 

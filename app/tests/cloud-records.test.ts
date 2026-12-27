@@ -21,14 +21,20 @@ test('repeated timestamps confirm parking after three polling intervals without 
   const parked = { ...moving, pollIntervalMs: 60_000, data: { motion: 'parked', odometer: 502 } };
   tracker.observe(moving, moving.at);
   assert.equal(tracker.observe(parked, moving.at + 1), undefined);
-  assert.equal(tracker.observe(parked, moving.at + 180_000), undefined);
-  const end = tracker.observe(parked, moving.at + 180_001)!;
+  assert.equal(tracker.observe(parked, moving.at + 299_000), undefined);
+  const end = tracker.observe(parked, moving.at + 300_100)!;
   assert.equal(end.tripBoundary, 'parked');
   assert.equal(tracker.observe(parked, moving.at + 240_000), undefined);
   const trips = deriveTrips([frame(0, { motion: 'driving', odometer: 500 }), moving, end], 'live');
   assert.equal(trips.length, 1);
   assert.equal(trips[0].distanceKm, 2);
   assert.equal(trips[0].endedAt, moving.at);
+  // 停在一个地方超过 5 分钟且仍在记录（无边界帧，如轨迹服务端未结单）也按最后移动时刻结束行程
+  const parkedFrames = [frame(0, { motion: 'driving', odometer: 500 }), moving,
+    ...Array.from({ length: 6 }, (_, i) => frame(30 + (i + 1) * 60, { motion: 'parked', odometer: 502 }))];
+  const [settled] = deriveTrips(parkedFrames, 'live', null, parkedFrames.at(-1)!.at + 1000);
+  assert.equal(settled.endedAt, moving.at);
+  assert.equal(settled.distanceKm, 2);
 
   const plugged = new RepeatedReportParking();
   plugged.observe(moving, moving.at);
@@ -346,7 +352,7 @@ test('a sparse 14 km drive survives foreground writes, legacy gap markers and re
     ? [f, { at: f.at + 1, changed: [], data: {} }] : [f]).concat(park);
   const replay = mergeTripFrames([park], drive.toReversed());
   for (const frames of [saved, legacy, replay, mergeTripFrames(replay, drive)]) {
-    const trips = deriveTrips(frames, 'live', null, park.at + 60_000);
+    const trips = deriveTrips(frames, 'live', null, park.at + 300_000);
     assert.equal(trips.length, 1);
     const [trip] = trips;
     assert.equal(trip.id, 'live-' + start);
@@ -394,17 +400,19 @@ test('a brief neutral or gearless stop and a missing motion report keep the driv
       speedKmh: driving ? 40 : 0, charging: 'unplugged' } as CarState, false, at)!;
   };
   const startDrive = report(6, 100, 3, true), resume = report(78, 101, 3, true);
-  const park = report(90, 102, 0, false);
+  const park = report(120, 102, 0, false);
   for (const gear of [0, 2, null]) {
     const stopped = report(24, 101, gear, false);
     const frames = [report(0, 100, 0, false), startDrive, stopped, frame(42, { soc: 80 }), resume, park];
-    assert.equal(deriveTrips(frames, 'live', null, park.at + 59_000)[0].endedAt, null);
-    const trips = deriveTrips(frames, 'live', null, park.at + 60_000);
+    assert.equal(deriveTrips(frames, 'live', null, park.at + 299_000)[0].endedAt, null);
+    const trips = deriveTrips(frames, 'live', null, park.at + 300_000);
     assert.equal(trips.length, 1);
+    assert.equal(trips[0].complete, true);
     assert.equal(trips[0].distanceKm, 2);
     assert.equal(trips[0].complete, true);
     assert.equal(trips[0].speeds.find(s => s.at === stopped.at)?.value, 0);
-    assert.equal(deriveTrips([startDrive, stopped, report(240, 101, 3, true)], 'live').length, 2);
+    // 停稳后 5 分钟仍未确认驻车：再次起步保持同一段行程
+    assert.equal(deriveTrips([startDrive, stopped, report(240, 101, 3, true)], 'live').length, 1);
   }
 });
 
